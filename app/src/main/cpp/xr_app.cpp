@@ -1577,6 +1577,22 @@ void XrApp::layoutPanels() {
     bar.w = handBar ? 0.38f : 0.96f;
     bar.h = bar.w * kPlayerPxH / kPlayerPxW;
     bar.visible = player;
+    // VR: the drag ball comes and goes with the controls. It appears where the hand points and then stays put;
+    // point at it again to drag the view.
+    if (gL.theater && immersiveFormat(gL.format)) {
+        if (player && !ballVisible_) {
+            if (!rayAt(1.1f, ballPos_)) {
+                const XrQuaternionf& q = views_[0].pose.orientation;
+                const float fx = -2.0f * (q.x * q.z + q.w * q.y), fz = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
+                const float n = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
+                ballPos_[0] = headPos_[0] + fx / n; ballPos_[1] = headPos_[1] - 0.1f; ballPos_[2] = headPos_[2] + fz / n;
+            }
+            ballVisible_ = true;
+            ballSeenAt_ = std::chrono::steady_clock::now();
+        } else if (!player && ballVisible_ && captureTarget_ != Target::Ball) {
+            ballVisible_ = false;
+        }
+    }
     playerY_ = -gL.glassH * 0.5f - 0.035f - bar.h * 0.5f;
     // H3: controls stay at a reachable 1.3 m on the line to the bottom of a far screen, so pushing the screen
     // away never makes the buttons smaller.
@@ -1793,20 +1809,6 @@ void XrApp::updateThumbHold() {
     // index finger, move the hand to turn the view, lift the thumb to let go. Anywhere else it does nothing (resting
     // hands triggered it when it moved the window).
     const bool enabled = gL.theater && immersiveFormat(gL.format);
-    // Paused VR video: the ball waits in front of the user.
-    if (vrPaused() && !ballVisible_ && rayAt(1.1f, ballPos_)) {
-        ballVisible_ = true;
-        ballSeenAt_ = std::chrono::steady_clock::now();
-    } else if (vrPaused() && !ballVisible_) {
-        const XrQuaternionf& q = views_[0].pose.orientation;
-        float fx = -2.0f * (q.x * q.z + q.w * q.y), fz = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
-        const float n = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
-        ballPos_[0] = headPos_[0] + fx / n * 1.0f;
-        ballPos_[1] = headPos_[1] - 0.10f;
-        ballPos_[2] = headPos_[2] + fz / n * 1.0f;
-        ballVisible_ = true;
-        ballSeenAt_ = std::chrono::steady_clock::now();
-    }
     // Distance from a point to a segment.
     auto segDist = [](const XrVector3f& p, const XrVector3f& a, const XrVector3f& b) {
         const float ab[3] = {b.x - a.x, b.y - a.y, b.z - a.z}, ap[3] = {p.x - a.x, p.y - a.y, p.z - a.z};
@@ -2063,6 +2065,7 @@ void XrApp::notifyPress(const Hand& h) {
         case Target::Toolbar: where = 11; break;
         case Target::CinemaMenu: where = 12; break;
         case Target::None: where = 14; break;
+        case Target::Ball: where = 15; break;
         default: break;
     }
     pressAt(where);
@@ -2277,11 +2280,7 @@ void XrApp::updatePointer() {
         hitTestSide(h);
         if (h.nearPoke) h.target = Target::None;  // touching with the fingertip: no ray
     }
-    // The VR ball always sits where the hand points (1.1 m out), so it is never somewhere else to look for.
-    if (ballVisible_ && captureTarget_ != Target::Ball) {
-        const Hand& rh = hands_[rayHand()];
-        if (rh.poseValid && rh.target != Target::Panel && rh.target != Target::PanelGrab) rayAt(1.1f, ballPos_);
-    }
+
 
     constexpr float kPress = 0.65f, kRelease = 0.35f;
 
@@ -2440,13 +2439,7 @@ void XrApp::updatePointer() {
             if (!h.poseValid || h.trigger <= kPress || h.prevTrigger > kPress) continue;
             notifyPress(h);
             const bool vr = gL.theater && immersiveFormat(gL.format);
-            if (vr && h.target == Target::None) {
-                // A tap on the picture: the drag ball appears where the ray points, 1.1 m out.
-                for (int k = 0; k < 3; ++k) ballPos_[k] = h.origin[k] + h.dir[k] * 1.1f;
-                ballVisible_ = true;
-                ballSeenAt_ = std::chrono::steady_clock::now();
-                continue;
-            }
+            if (vr && h.target == Target::None) continue;  // the app shows / hides the controls (onPress 14)
             if (h.target == Target::Ball) {
                 startBallDrag(i);
                 continue;
@@ -2795,7 +2788,7 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
     if (ballVisible_) {
         const bool vr = gL.theater && immersiveFormat(gL.format);
         const bool held = captureTarget_ == Target::Ball;
-        if (!vr || (!held && !vrPaused() && std::chrono::steady_clock::now() - ballSeenAt_ > std::chrono::seconds(3))) {
+        if (!vr || (!held && !panels_[0].visible)) {
             ballVisible_ = false;
         } else {
             bool hot = held;
@@ -2804,10 +2797,13 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
             const Mat4 bm = Mat4::translation(ballPos_[0], ballPos_[1], ballPos_[2]) * Mat4::rotationY(std::atan2(dx, dz)) *
                             Mat4::rotationX(-std::atan2(dy, std::sqrt(dx * dx + dz * dz)));
             // Same glass as the panels: a translucent disc with the bevel edge, a white dot in the middle.
-            const float r = kBallR * (hot ? 1.15f : 1.0f);
-            renderer_.drawGlass(bm, r * 2, r * 2, r, 0.006f, {0.13f, 0.135f, 0.15f, 0.62f}, hot ? 1.0f : 0.85f);
+            // Breathes slowly (2.4 s) until pointed at; then it holds, larger and brighter.
+            const float tt = std::chrono::duration<float>(std::chrono::steady_clock::now() - ballSeenAt_).count();
+            const float br = hot ? 1.0f : 0.5f + 0.5f * std::sin(tt * 6.2832f / 2.4f);
+            const float r = kBallR * (hot ? 1.15f : 0.96f + 0.08f * br);
+            renderer_.drawGlass(bm, r * 2, r * 2, r, 0.006f, {0.13f, 0.135f, 0.15f, 0.32f}, hot ? 0.9f : 0.55f + 0.2f * br);
             renderer_.drawRoundedQuad(bm * Mat4::translation(0, 0, 0.002f), r * 0.42f, r * 0.42f, r * 0.21f,
-                                      {1, 1, 1, hot ? 0.95f : 0.75f});
+                                      {1, 1, 1, hot ? 0.95f : 0.45f + 0.35f * br});
         }
     }
 
@@ -2838,7 +2834,9 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
 
     gpuMark(4, eyeIndex);
     // Pointers (H8: hidden while watching with still hands).
-    for (int i = 0; i < 2 && !pointersIdle_; ++i) {
+    // VR video with the controls away: no hands, no rays, just the picture.
+    const bool hideHands = gL.theater && immersiveFormat(gL.format) && !panels_[0].visible && captureTarget_ != Target::Ball;
+    for (int i = 0; i < 2 && !pointersIdle_ && !hideHands; ++i) {
         const Hand& h = hands_[i];
         if (h.nearPoke) {
             // Fingertip touch: a dot on the surface under the fingertip, solid while pressing.
@@ -2867,7 +2865,7 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
     }
 
     // Hands (tracked): glass silhouettes on top of everything.
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 2 && !hideHands; ++i)
         if (handMesh_[i].ready && hands_[i].jointsValid)
             renderer_.drawHand(handMesh_[i].vao, (GLsizei)handMesh_[i].indices.size());
 

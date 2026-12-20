@@ -175,7 +175,9 @@ class Player(private val activity: Activity, val store: Store, private val depth
         playback = next
         if (!theater) return
         if (vrPlayer && next.paused != wasPaused) {
+            // Thumb tap / ❚❚: pause shows the controls with the adjustments; play puts everything away.
             adjustMode = if (next.paused) 2 else 0
+            playerShown = next.paused
             updatePlayerPanels()
         } else if (next.paused && !wasPaused) { adjustMode = 1; updatePlayerPanels() }
         else if (!next.paused && wasPaused && adjustMode != 0) hideAdjust()
@@ -217,7 +219,8 @@ class Player(private val activity: Activity, val store: Store, private val depth
 
     private fun updatePlayerPanels() {
         if (!theater) { adjustMode = 0; playerShown = true }
-        if (vrPlayer) playerShown = playback.paused
+        // VR: the controls (and the drag ball) show on pause or a pinch on the picture, and stay until a pinch
+        // anywhere else or play resumes.
         // 3 / 4: the bar (and the adjustments) float at the hand — always in VR, and when "浮動" is on.
         val mode = when {
             !playerShown -> 0
@@ -347,6 +350,15 @@ class Player(private val activity: Activity, val store: Store, private val depth
      */
     fun onPress(where: Int) {
         if (cinemaMenuOpen && where != 3 && where != 12) setCinemaMenu(false)
+        // VR video: a pinch on the picture (14) shows the controls and the ball without pausing; with them up, a
+        // pinch anywhere but on them or the ball (15) puts them away again.
+        if (vrPlayer) {
+            if (where in setOf(0, 1, 3, 12, 15)) return
+            playerShown = (where == 14 || where == 10) && !playerShown  // 10: the screen, if the ray caught it
+            if (!playerShown) adjustMode = 0
+            updatePlayerPanels()
+            return
+        }
         if (theater && playerShown && !vrPlayer && where !in setOf(0, 1, 3, 10, 12)) {
             handler.removeCallbacks(autoHide)
             adjustMode = 0
