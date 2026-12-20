@@ -15,7 +15,8 @@ import kotlin.math.sqrt
  * adjust panel under it, and the ⋯ menu beside the grab bar. UI thread only.
  *
  * Thumb microgestures drive it: in the library, left / right pick a video and a tap plays it; while playing,
- * left / right seek 5 s and a tap pauses. Push / pull moves the screen farther / nearer everywhere.
+ * left / right seek 5 s and a tap pauses. In the library push / pull move up / down a row (one grid, one logic);
+ * while playing they move the screen farther / nearer.
  */
 class Player(private val activity: Activity, val store: Store, private val depth: DepthEngine) {
     val toolbar = Toolbar()
@@ -387,7 +388,18 @@ class Player(private val activity: Activity, val store: Store, private val depth
             return
         }
         if (!store.microgestures) return
-        // Push / pull: the screen farther / nearer (in VR: a wider / narrower view).
+        // The library is a grid: left / right / push (up) / pull (down) move the selection, a tap plays it.
+        if (!theater) {
+            when (g) {
+                0 -> library.step(-1)
+                1 -> library.step(1)
+                2 -> library.stepRow(-1)
+                3 -> library.stepRow(1)
+                4 -> library.playSelected()
+            }
+            return
+        }
+        // Playing: push / pull = the screen farther / nearer (in VR: a wider / narrower view).
         if (g == 2 || g == 3) {
             if (vrPlayer) {
                 val z = adjustValue("zoom")
@@ -396,19 +408,11 @@ class Player(private val activity: Activity, val store: Store, private val depth
             } else {
                 NativeBridge.nativeMoveWindow(if (g == 2) 0.25f else -0.25f)
                 val label = if (g == 2) "畫面 遠" else "畫面 近"
-                if (theater) { wakePlayer(); playerBar.showToast(label) } else library.toast(label)
+                wakePlayer(); playerBar.showToast(label)
             }
             return
         }
         if (g !in 0..4) return
-        if (!theater) {
-            when (g) {
-                0 -> library.step(-1)
-                1 -> library.step(1)
-                4 -> library.playSelected()
-            }
-            return
-        }
         val wasHidden = !playerShown
         wakePlayer()
         if (wasHidden && g == 4 && !vrPlayer) return  // the first tap only brings the controls back

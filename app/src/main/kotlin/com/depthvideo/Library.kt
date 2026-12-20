@@ -87,6 +87,18 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
         invalidate()
     }
 
+    /** Up (−1) / down (+1) a row, staying in the same column; the last row may be shorter. */
+    fun stepRow(d: Int) {
+        if (videos.isEmpty()) return
+        val next = selected + d * cols
+        if (next < 0 || next >= videos.size) {
+            // Down from a row above a short last row: land on its last video.
+            if (d > 0 && selected / cols < (videos.size - 1) / cols) step(videos.size - 1 - selected)
+            return
+        }
+        step(next - selected)
+    }
+
     fun playSelected() { videos.getOrNull(selected)?.let { app.play(it) } }
 
     // ---------------------------------------------------------------- pointer (page pixels)
@@ -204,7 +216,7 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
         c.drawRoundRect(foot, 36f, 36f, fill)
         text.textAlign = Paint.Align.CENTER; text.textSize = 36f
         text.color = if (toastText.isEmpty()) Color.argb(130, 255, 255, 255) else Color.WHITE
-        centerText(c, toastText.ifEmpty { "拇指：左右滑＝選擇　點一下＝播放　前推／後拉＝遠近" }, foot.centerX(), foot.centerY())
+        centerText(c, toastText.ifEmpty { "拇指：左右滑＝左右　前推／後拉＝上下　點一下＝播放" }, foot.centerX(), foot.centerY())
     }
 
     private fun fmt(s: Long): String =
