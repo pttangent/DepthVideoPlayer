@@ -875,6 +875,21 @@ void XrApp::updateInput(XrTime time) {
                            : 0.0f;
 
         if (microgesturesSupported_) {
+            // Dwell: how long this hand has been raised and nearly still (palm under 0.25 m/s).
+            const int hi = (int)(&hand - hands_);
+            const double nowD = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            bool steady = false;
+            if (hand.jointsValid && handRaised(hand)) {
+                const XrVector3f& palm = hand.joints[XR_HAND_JOINT_PALM_EXT].position;
+                const float dt = (float)(nowD - lastPalmAt_[hi]);
+                const float dx = palm.x - lastPalm_[hi][0], dy = palm.y - lastPalm_[hi][1], dz = palm.z - lastPalm_[hi][2];
+                steady = dt > 0 && dt < 0.2f && std::sqrt(dx * dx + dy * dy + dz * dz) / dt < 0.25f;
+                lastPalm_[hi][0] = palm.x; lastPalm_[hi][1] = palm.y; lastPalm_[hi][2] = palm.z;
+                lastPalmAt_[hi] = nowD;
+            }
+            if (!steady) steadySince_[hi] = -1;
+            else if (steadySince_[hi] < 0) steadySince_[hi] = nowD;
+            const bool dwelled = steadySince_[hi] >= 0 && nowD - steadySince_[hi] >= 0.35;
             for (int g = 0; g < 5; ++g) {
                 XrActionStateGetInfo mg{XR_TYPE_ACTION_STATE_GET_INFO};
                 mg.action = gestureActions_[g];
@@ -884,7 +899,7 @@ void XrApp::updateInput(XrTime time) {
                 const double nowS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
                 const bool holdBusy = holdHand_ >= 0 || nowS - holdEndedAt_ < 0.4;
                 if (XR_SUCCEEDED(xrGetActionStateBoolean(session_, &mg, &st)) && st.isActive && st.changedSinceLastSync &&
-                    st.currentState && !holdBusy && handRaised(hand)) {
+                    st.currentState && !holdBusy && handRaised(hand) && (g != 4 || dwelled)) {
                     lastGestureHand_ = (int)(&hand - hands_);
                     LOGI("Microgesture %d (hand %d)", g, lastGestureHand_);
                     env_->CallStaticVoidMethod(activityClass_, onMicrogesture_, (jint)g);

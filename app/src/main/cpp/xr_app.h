@@ -267,6 +267,10 @@ private:
     int manipFrames_ = 0;
     void reportView();
     int lastGestureHand_ = 1;
+    // Thumb tap dwell: the hand must be up and still this long before a tap counts (fewer accidental taps).
+    double steadySince_[2] = {-1, -1};
+    float lastPalm_[2][3] = {};
+    double lastPalmAt_[2] = {0, 0};
     // H1: keyboard placed once near the user (poke distance) when it opens.
     Mat4 kbModel_ = Mat4::identity();
     bool kbPlaced_ = false;
