@@ -1202,19 +1202,38 @@ void XrApp::hitTest(Hand& hand) {
         }
     }
     if (plane(kSurfZ, t, x, y)) {
+        // A curved Focus screen bends toward the viewer: hit the cylinder it lies on and use the arc length, so the
+        // page, its corners and taps match what is drawn (the flat plane missed the corners entirely).
+        float sx = x, sy = y;
+        if (const float R = screenCurve(); R > 0) {
+            // Cylinder x^2 + (z - R)^2 = R^2 (axis vertical, through z = R); the screen is its far side.
+            const float a = d[0] * d[0] + d[2] * d[2];
+            const float b = 2 * (o[0] * d[0] + (o[2] - R) * d[2]);
+            const float c = o[0] * o[0] + (o[2] - R) * (o[2] - R) - R * R;
+            const float disc = b * b - 4 * a * c;
+            if (a > 1e-6f && disc >= 0) {
+                const float tc = (-b + std::sqrt(disc)) / (2 * a);
+                if (tc > 0) {
+                    const float px = o[0] + d[0] * tc, pz = o[2] + d[2] * tc;
+                    sx = R * std::atan2(px, R - pz);
+                    sy = o[1] + d[1] * tc;
+                    t = tc;
+                }
+            }
+        }
         hand.pageOk = true;
-        hand.pageX = x;
-        hand.pageY = y;
+        hand.pageX = sx;
+        hand.pageY = sy;
         if (hand.target == Target::None) {
             Target tg = Target::None;
             const bool vrNow = gL.theater && immersiveFormat(gL.format);
             // Corner handles (visionOS-style): a generous zone around each glass corner, mostly outside the page.
-            const float ax = std::fabs(x), ay = std::fabs(y - kPageY);
+            const float ax = std::fabs(sx), ay = std::fabs(sy - kPageY);
             const float cx = gL.glassW * 0.5f, cy = gL.glassH * 0.5f;
             if (ax > cx - 0.03f && ax < cx + 0.06f && ay > cy - 0.03f && ay < cy + 0.06f &&
                 !(gL.theater && panels_[0].visible && y < kPageY))  // bottom corners sit under the player bar
                 tg = Target::Resize;
-            else if (inRect(x, y, 0, kPageY, gL.pageW, gL.pageH)) tg = Target::Page;
+            else if (inRect(sx, sy, 0, kPageY, gL.pageW, gL.pageH)) tg = Target::Page;
             else if (vrNow) {
                 // VR video: no window bar; the player bar carries adjust and back.
             } else if (inRect(x, y, -dotX(), grabY(), 0.08f * uiScale(), 0.07f * uiScale())) tg = Target::CinemaMenu;
@@ -1223,8 +1242,9 @@ void XrApp::hitTest(Hand& hand) {
             else if (inRect(x, y, 0, grabY(), kGrabHitW, kGrabHitH)) tg = Target::Grab;
             else if (inRect(x, y, 0, 0, gL.glassW + 0.02f, gL.glassH + 0.02f)) tg = Target::Grab;  // glass edge = handle
             if (tg != Target::None) {
+                const bool onScreen = tg == Target::Page || tg == Target::Resize;
                 hand.target = tg;
-                hand.hitX = x; hand.hitY = y; hand.hitZ = kSurfZ; hand.hitDist = t;
+                hand.hitX = onScreen ? sx : x; hand.hitY = onScreen ? sy : y; hand.hitZ = kSurfZ; hand.hitDist = t;
             }
         }
     }
@@ -1684,6 +1704,13 @@ bool XrApp::handRaised(const Hand& h) const {
     const float dx = p[0] - headPos_[0], dz = p[2] - headPos_[2];
     const float fwd = (dx * fx + dz * fz) / n;
     return fwd > 0.12f;  // in front of the body, where the user can see it
+}
+
+float XrApp::screenCurve() const {
+    if (!(gCurve && gL.mode == 1)) return 0.0f;  // only Focus bends; the window and the cinema stay flat
+    float d = 0;
+    for (int k = 0; k < 3; ++k) d += (window_.pos[k] - headPos_[k]) * (window_.pos[k] - headPos_[k]);
+    return std::min(std::max(std::sqrt(d), 1.2f), 8.0f);
 }
 
 bool XrApp::vrPaused() const {
@@ -2489,12 +2516,7 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
     // Feathered edges only over passthrough; on the theater wall the picture keeps a hard edge in its black frame.
     const bool screen3d = gL.theater && gL.format >= 1 && gL.format <= 3 && gL.mode != 2;
     const bool screenStyle = gL.theater || gL.mode > 0;
-    float curveR = 0;
-    if (gCurve && gL.mode == 1) {  // only Focus bends; the window and the cinema stay flat
-        float d = 0;
-        for (int k = 0; k < 3; ++k) d += (window_.pos[k] - eye[k]) * (window_.pos[k] - eye[k]);
-        curveR = std::min(std::max(std::sqrt(d), 1.2f), 8.0f);
-    }
+    const float curveR = screenCurve();  // same radius the ray hit test uses
     // Focus: every picture (2D too) fades out at its edges, along big rounded corners, so it reads as a soft
     // opening in the room rather than a rectangle.
     const float shortSide = std::min(gL.pageW, gL.pageH);
@@ -2671,8 +2693,13 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
                 for (int sy = -1; sy <= 1; sy += 2) {
                     if (gL.theater && panels_[0].visible && sy < 0) continue;
                     const float x = sx * cx, y = kPageY + sy * cy;
-                    renderer_.drawRoundedQuad(w * Mat4::translation(x - sx * len * 0.5f, y, kSurfZ + 0.002f), len, th, th * 0.5f, c);
-                    renderer_.drawRoundedQuad(w * Mat4::translation(x, y - sy * len * 0.5f, kSurfZ + 0.002f), th, len, th * 0.5f, c);
+                    // On a curved screen the corner sits where the bend puts it, turned with the surface.
+                    const float R = screenCurve();
+                    const Mat4 at = R > 0 ? w * Mat4::translation(R * std::sin(x / R), y, R * (1 - std::cos(x / R)) + kSurfZ + 0.002f) *
+                                                Mat4::rotationY(-x / R)
+                                          : w * Mat4::translation(x, y, kSurfZ + 0.002f);
+                    renderer_.drawRoundedQuad(at * Mat4::translation(-sx * len * 0.5f, 0, 0), len, th, th * 0.5f, c);
+                    renderer_.drawRoundedQuad(at * Mat4::translation(0, -sy * len * 0.5f, 0), th, len, th * 0.5f, c);
                 }
         }
     }
