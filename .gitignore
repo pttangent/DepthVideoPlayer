@@ -1,0 +1,14 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.cxx/
+.externalNativeBuild/
+tools/mathdepth/data/
+tools/mathdepth/out/
+.kotlin/
+.DS_Store
+# Model sources (re-exported copies ship in app/src/main/assets/models)
+/models/
+recordings/
