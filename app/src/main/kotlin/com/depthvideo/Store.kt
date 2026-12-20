@@ -22,6 +22,10 @@ class Store(context: Context) {
     var homePage: String
         get() = prefs.getString("homePage", "")!!  // empty = new tab page
         set(v) = prefs.edit().putString("homePage", v).apply()
+    /** UI language: "auto" (the system's) or en / ja / ko / zh. */
+    var language: String
+        get() = prefs.getString("language", I18n.AUTO)!!
+        set(v) = prefs.edit().putString("language", v).apply()
     var microgestures: Boolean
         get() = prefs.getBoolean("microgestures", true)
         set(v) = prefs.edit().putBoolean("microgestures", v).apply()

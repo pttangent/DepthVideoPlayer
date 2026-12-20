@@ -49,7 +49,15 @@ class Player(private val activity: Activity, val store: Store, private val depth
     private var videoH = 0
 
     init {
+        I18n.apply(store.language)
         applySettings()
+    }
+
+    /** Settings: the UI language ("auto" follows the system). Every panel redraws in it. */
+    fun setLanguage(choice: String) {
+        store.language = choice
+        I18n.apply(choice)
+        library.invalidate(); playerBar.invalidate(); adjustPanel.invalidate(); cinemaMenu.invalidate()
     }
 
     // ---------------------------------------------------------------- surfaces
@@ -82,7 +90,7 @@ class Player(private val activity: Activity, val store: Store, private val depth
     // ---------------------------------------------------------------- playing
 
     fun play(v: Library.Video) {
-        val surface = videoSurface ?: run { library.toast("播放器還沒準備好"); return }
+        val surface = videoSurface ?: run { library.toast(tr("播放器還沒準備好")); return }
         stopVideo()
         Log.i(TAG, "Play ${v.name}")
         current = v
@@ -99,7 +107,7 @@ class Player(private val activity: Activity, val store: Store, private val depth
 
             override fun onFailed(what: String) {
                 Log.w(TAG, "Playback failed ($what)")
-                library.toast("無法播放：${v.name}")
+                library.toast(tr("無法播放：%s").format(v.name))
                 exitTheater()
             }
         })
@@ -216,17 +224,25 @@ class Player(private val activity: Activity, val store: Store, private val depth
             vrPlayer || store.adjustFloating -> if (adjustMode == 0) 3 else 4
             else -> if (adjustMode == 0) 0 else 1
         }
+        adjustPanel.wide = mode == 1  // docked under the player bar: two columns at its width
         NativeBridge.nativeSetPlayerPanels(theater && playerShown, mode)
         playerBar.invalidate()
         adjustPanel.invalidate()
     }
 
-    fun toggleAdjust() { adjustMode = if (adjustMode == 0) 1 else 0; updatePlayerPanels() }
+    /** Adjust from the player bar or the ⋯ menu: the controls come up with it (it lives in the player card). */
+    fun toggleAdjust() {
+        if (!theater) return
+        adjustMode = if (adjustMode == 0) (if (vrPlayer) 2 else 1) else 0
+        playerShown = true
+        updatePlayerPanels()
+        wakePlayer()
+    }
     fun hideAdjust() { adjustMode = 0; updatePlayerPanels() }
 
     fun toggleAdjustFloating() {
         store.adjustFloating = !store.adjustFloating
-        playerBar.showToast(if (store.adjustFloating) "浮動在手前" else "固定在畫面下")
+        playerBar.showToast(tr(if (store.adjustFloating) "浮動在手前" else "固定在底部"))
         updatePlayerPanels()
     }
 
@@ -260,7 +276,7 @@ class Player(private val activity: Activity, val store: Store, private val depth
         rotation = (rotation + 1) % 4
         current?.let { store.rememberRotation(it.uri.toString(), rotation) }
         NativeBridge.nativeSetRotation(rotation)
-        playerBar.showToast(arrayOf("原始方向", "旋轉 90°", "旋轉 180°", "旋轉 270°")[rotation])
+        playerBar.showToast(if (rotation == 0) tr("原始方向") else tr("旋轉 %d°").format(rotation * 90))
         adjustPanel.invalidate()
     }
 
@@ -371,8 +387,8 @@ class Player(private val activity: Activity, val store: Store, private val depth
         handler.removeCallbacks(singleTap)
         tapStreak++
         when (zone) {
-            0 -> { mediaCommand("seek", -5.0); playerBar.showToast("−${5 * tapStreak} 秒") }
-            2 -> { mediaCommand("seek", 5.0); playerBar.showToast("+${5 * tapStreak} 秒") }
+            0 -> { mediaCommand("seek", -5.0); playerBar.showToast(tr("−%d 秒").format(5 * tapStreak)) }
+            2 -> { mediaCommand("seek", 5.0); playerBar.showToast(tr("+%d 秒").format(5 * tapStreak)) }
             else -> if (tapStreak == 1) { mediaCommand("toggle", 0.0); playerBar.showToast(if (playback.paused) "▶" else "❚❚") }
         }
     }
@@ -389,6 +405,10 @@ class Player(private val activity: Activity, val store: Store, private val depth
         }
         if (!store.microgestures) return
         // The library is a grid: left / right / push (up) / pull (down) move the selection, a tap plays it.
+        if (!theater && library.settings) {
+            if (g == 4) library.showSettings(false)
+            return
+        }
         if (!theater) {
             when (g) {
                 0 -> library.step(-1)
@@ -404,10 +424,10 @@ class Player(private val activity: Activity, val store: Store, private val depth
             if (vrPlayer) {
                 val z = adjustValue("zoom")
                 setAdjustValue("zoom", (if (g == 2) z / 1.15f else z * 1.15f).coerceIn(0.5f, 2f))
-                playerBar.showToast(if (g == 2) "視野 寬" else "視野 窄")
+                playerBar.showToast(tr(if (g == 2) "視野 寬" else "視野 窄"))
             } else {
                 NativeBridge.nativeMoveWindow(if (g == 2) 0.25f else -0.25f)
-                val label = if (g == 2) "畫面 遠" else "畫面 近"
+                val label = tr(if (g == 2) "畫面 遠" else "畫面 近")
                 wakePlayer(); playerBar.showToast(label)
             }
             return
@@ -417,8 +437,8 @@ class Player(private val activity: Activity, val store: Store, private val depth
         wakePlayer()
         if (wasHidden && g == 4 && !vrPlayer) return  // the first tap only brings the controls back
         when (g) {
-            0 -> { mediaCommand("seek", -5.0); playerBar.showToast("−5 秒") }
-            1 -> { mediaCommand("seek", 5.0); playerBar.showToast("+5 秒") }
+            0 -> { mediaCommand("seek", -5.0); playerBar.showToast(tr("−%d 秒").format(5)) }
+            1 -> { mediaCommand("seek", 5.0); playerBar.showToast(tr("+%d 秒").format(5)) }
             4 -> { mediaCommand("toggle", 0.0); playerBar.showToast(if (playback.paused) "▶" else "❚❚") }
         }
     }

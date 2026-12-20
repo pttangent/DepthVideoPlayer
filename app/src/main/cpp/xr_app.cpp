@@ -126,7 +126,10 @@ constexpr GLenum kTimeElapsed = 0x88BF;  // GL_TIME_ELAPSED_EXT
 constexpr GLenum kGpuDisjoint = 0x8FBB;  // GL_GPU_DISJOINT_EXT
 constexpr float kSideDot = 0.028f;
 constexpr int kKindPlayer = 4, kKindAdjust = 5;
-constexpr int kPlayerPxW = 2048, kPlayerPxH = 300, kAdjustPxW = 1536, kAdjustPxH = 1100;
+constexpr int kPlayerPxW = 2048, kPlayerPxH = 300, kAdjustPxW = 2400, kAdjustPxH = 1100;
+// The adjust surface holds two layouts: one column 1536 x 1100 (VR, floating) and two columns 2400 x 860 (docked under
+// the player bar, the same width). Must match AdjustPanel.
+constexpr int kAdjNarrowPxW = 1536, kAdjWidePxH = 860;
 bool immersiveFormat(int f) { return f >= 4; }
 std::mutex gPanoMutex;
 std::vector<uint8_t> gPanoPixels;
@@ -1215,7 +1218,7 @@ void XrApp::hitTest(Hand& hand) {
             else if (vrNow) {
                 // VR video: no window bar; the player bar carries adjust and back.
             } else if (inRect(x, y, -dotX(), grabY(), 0.08f * uiScale(), 0.07f * uiScale())) tg = Target::CinemaMenu;
-            else if ((gL.theater || gL.mode > 0) && inRect(x, y, dotX(), grabY(), 0.08f * uiScale(), 0.07f * uiScale()))
+            else if (gL.theater && inRect(x, y, dotX(), grabY(), 0.08f * uiScale(), 0.07f * uiScale()))
                 tg = Target::CinemaExit;
             else if (inRect(x, y, 0, grabY(), kGrabHitW, kGrabHitH)) tg = Target::Grab;
             else if (inRect(x, y, 0, 0, gL.glassW + 0.02f, gL.glassH + 0.02f)) tg = Target::Grab;  // glass edge = handle
@@ -1487,8 +1490,8 @@ void XrApp::sendPage(int action, float lx, float ly) {
 
 void XrApp::sendPanel(int index, int action, float lx, float ly) {
     const FloatPanel& p = panels_[index];
-    const float px = (lx + p.w * 0.5f) / p.w * p.pxW;
-    const float py = (p.h * 0.5f - ly) / p.h * p.pxH;
+    const float px = (lx + p.w * 0.5f) / p.w * p.pxW * p.uFrac;
+    const float py = (p.h * 0.5f - ly) / p.h * p.pxH * p.vFrac;
     env_->CallStaticVoidMethod(activityClass_, onPanelPointer_, (jint)p.kind, (jint)action, (jfloat)px, (jfloat)py);
     if (env_->ExceptionCheck()) env_->ExceptionClear();
 }
@@ -1561,13 +1564,17 @@ void XrApp::layoutPanels() {
     if (handBar) barPulled_ = true;
     if (mode == 1) {
         // Docked: the adjustments open inside the player card, just below the playback rows.
-        adj.w = 0.62f;
-        adj.h = adj.w * kAdjustPxH / kAdjustPxW;
+        adj.w = bar.w;
+        adj.uFrac = 1.0f;
+        adj.vFrac = float(kAdjWidePxH) / kAdjustPxH;
+        adj.h = adj.w * kAdjWidePxH / kAdjustPxW;
         adj.model = bar.model * Mat4::translation(0, -((bar.h + adj.h) * 0.5f + 0.012f), 0);
     } else if ((mode == 2 && lastAdjustMode_ != 2) || (handBar && lastAdjustMode_ < 3)) {
         // In front of the hand that paused, tilted to face the eyes; stays put afterwards.
         adj.w = handBar ? bar.w : 0.30f;  // floating: player and adjustments one column, one width
-        adj.h = adj.w * kAdjustPxH / kAdjustPxW;
+        adj.uFrac = float(kAdjNarrowPxW) / kAdjustPxW;
+        adj.vFrac = 1.0f;
+        adj.h = adj.w * kAdjustPxH / kAdjNarrowPxW;
         // Just in front of the thumb tip (PT's choice), along the head -> thumb line.
         const Hand& h = hands_[lastGestureHand_];
         float tip[3];
@@ -2615,7 +2622,9 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
         if (&p != &panels_[3] && &p != &panels_[0] && &p != &panels_[1])
             renderer_.drawGlass(pm, (p.w + 0.02f) * s, (p.h + 0.02f) * s, std::min(0.03f, (p.h + 0.02f) * 0.5f), 0.006f,
                                 glassTint, a);
-        renderer_.drawTexturedQuad(pm * Mat4::translation(0, 0, kSurfZ), p.w * s, p.h * s, 0.02f, p.tex.tex2d, kIdentity, a);
+        // Only the part of the surface in use: u 0..uFrac, v from the top down by vFrac (v = 1 is the top row).
+        const float sub[16] = {p.uFrac, 0, 0, 0, 0, p.vFrac, 0, 0, 0, 0, 1, 0, 0, 1.0f - p.vFrac, 0, 1};
+        renderer_.drawTexturedQuad(pm * Mat4::translation(0, 0, kSurfZ), p.w * s, p.h * s, 0.02f, p.tex.tex2d, sub, a);
     }
     {
         const float ga = grabOnStack_ ? panels_[0].alpha : panels_[1].alpha;
@@ -2683,7 +2692,7 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
             exitHot = exitHot || h.target == Target::CinemaExit;
         }
         for (int k = 0; k < 2; ++k) {
-            if (k == 1 && !(gL.theater || gL.mode > 0)) continue;
+            if (k == 1 && !gL.theater) continue;
             const bool hot = k == 0 ? menuHot : exitHot;
             const float rr = hot ? kCinemaDot * 1.2f : kCinemaDot;  // dm carries the distance scale
             const Mat4 dm = w * Mat4::translation(k == 0 ? -dotX() : dotX(), grabY(), kSurfZ) *

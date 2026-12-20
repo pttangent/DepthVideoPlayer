@@ -13,7 +13,7 @@ android {
         minSdk = 29
         targetSdk = 32
         versionCode = 1
-        versionName = "0.0.1"
+        versionName = "1.0.0"
 
         externalNativeBuild {
             cmake {
@@ -42,6 +42,7 @@ android {
 
     buildFeatures {
         prefab = true
+        buildConfig = true
     }
 
     androidResources {
@@ -62,6 +63,7 @@ kotlin {
 
 dependencies {
     implementation("org.khronos.openxr:openxr_loader_for_android:1.1.65")
+    implementation("com.google.zxing:core:3.5.3")  // QR code in Settings (Apache-2.0)
     implementation("com.google.ai.edge.litert:litert:1.4.2")
     implementation("com.google.ai.edge.litert:litert-gpu:1.4.2")
     implementation("com.google.ai.edge.litert:litert-gpu-api:1.4.2")

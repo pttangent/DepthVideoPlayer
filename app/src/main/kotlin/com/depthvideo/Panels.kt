@@ -118,6 +118,31 @@ object Ui {
         else -> REST
     }
 
+    /** Adjust: two slider tracks with their knobs (the tune icon). */
+    fun tuneIcon(c: Canvas, p: Paint, cx: Float, cy: Float, k: Float, color: Int = Color.WHITE) {
+        p.color = color
+        val w = 30f * k; val t = 4.5f * k; val r = 8.5f * k; val dy = 11f * k
+        c.drawRoundRect(RectF(cx - w, cy - dy - t / 2, cx + w, cy - dy + t / 2), t / 2, t / 2, p)
+        c.drawRoundRect(RectF(cx - w, cy + dy - t / 2, cx + w, cy + dy + t / 2), t / 2, t / 2, p)
+        c.drawCircle(cx + w * 0.45f, cy - dy, r, p)
+        c.drawCircle(cx - w * 0.45f, cy + dy, r, p)
+    }
+
+    /** Skip 5 s: a double chevron (not a reload arrow) beside the 5. */
+    fun skipIcon(c: Canvas, p: Paint, text: Paint, cx: Float, cy: Float, back: Boolean) {
+        p.color = Color.WHITE
+        val s = if (back) -1f else 1f
+        val x0 = cx + s * 14f
+        for (i in 0..1) {
+            val tip = x0 + s * (i * 14f + 14f)
+            val path = android.graphics.Path()
+            path.moveTo(tip, cy); path.lineTo(tip - s * 15f, cy - 13f); path.lineTo(tip - s * 15f, cy + 13f); path.close()
+            c.drawPath(path, p)
+        }
+        text.textAlign = Paint.Align.CENTER
+        c.drawText("5", cx - s * 16f, cy - (text.descent() + text.ascent()) / 2f, text)
+    }
+
     /** Fits [s] into [w] pixels with the paint's current size, cutting with … rather than overlapping. */
     fun fit(s: String, paint: Paint, w: Float): String =
         android.text.TextUtils.ellipsize(s, android.text.TextPaint(paint), w, android.text.TextUtils.TruncateAt.END).toString()
@@ -190,17 +215,17 @@ class PlayerBar(private val app: Player) : CanvasPanel() {
         }
         // Row 2: format and adjust on the left, exit on the right.
         text.textSize = Ui.BODY
-        val formatW = maxOf(VideoFormat.names.values.maxOf { text.measureText(it) } + 72f, Ui.HIT)
+        val formatW = maxOf(VideoFormat.names.values.maxOf { text.measureText(tr(it)) } + 72f, Ui.HIT)
         var x2 = 28f
         list += btn("format", x2, x2 + formatW, 1); x2 += formatW + gap
-        val adjW = labelW("調整")
+        val adjW = Ui.HIT  // icon button
         list += btn("adjust", x2, x2 + adjW, 1); x2 += adjW + gap
-        if (!VideoFormat.isImmersive(app.videoFormat)) { val rW = labelW("旋轉"); list += btn("rotate", x2, x2 + rW, 1); x2 += rW + gap }
-        val exitW = labelW("影片庫")
+        if (!VideoFormat.isImmersive(app.videoFormat)) { val rW = labelW(tr("旋轉")); list += btn("rotate", x2, x2 + rW, 1); x2 += rW + gap }
+        val exitW = labelW(tr("影片庫"))
         list += btn("exit", right - exitW, right, 1)
         // 浮動 / 固定: the player (and its adjustments) at the hand, or under the screen. VR is always at the hand.
         if (!app.vrPlayer && !app.streaming) {
-            val fW = labelW("浮動") + 70f
+            val fW = labelW(tr("浮動")) + 70f
             list += btn("float", right - exitW - gap - fW, right - exitW - gap, 1)
         }
         buttons = list
@@ -236,8 +261,8 @@ class PlayerBar(private val app: Player) : CanvasPanel() {
 
     private fun activate(id: String) {
         when (id) {
-            "back5" -> { app.mediaCommand("seek", -5.0); showToast("−5 秒") }
-            "fwd5" -> { app.mediaCommand("seek", 5.0); showToast("+5 秒") }
+            "back5" -> { app.mediaCommand("seek", -5.0); showToast(tr("−%d 秒").format(5)) }
+            "fwd5" -> { app.mediaCommand("seek", 5.0); showToast(tr("+%d 秒").format(5)) }
             "play" -> app.mediaCommand("toggle", 0.0)
             "format", "adjust" -> app.toggleAdjust()
             "rotate" -> app.rotateVideo()
@@ -279,18 +304,16 @@ class PlayerBar(private val app: Player) : CanvasPanel() {
                     c.drawRoundRect(RectF(cx - 17f, cy - 22f, cx - 5f, cy + 22f), 3f, 3f, fill)
                     c.drawRoundRect(RectF(cx + 5f, cy - 22f, cx + 17f, cy + 22f), 3f, 3f, fill)
                 }
-                "back5" -> centerText(c, "⟲ 5", cx, cy)
-                "fwd5" -> centerText(c, "5 ⟳", cx, cy)
-                "format" -> centerText(c, VideoFormat.names[app.videoFormat] ?: "2D", cx, cy)
-                "adjust" -> centerText(c, "調整", cx, cy)
-                "download" -> centerText(c, "下載影片", cx, cy)
-                "next" -> centerText(c, "換影片", cx, cy)
-                "rotate" -> centerText(c, "旋轉", cx, cy)
+                "back5" -> Ui.skipIcon(c, fill, text, cx, cy, back = true)
+                "fwd5" -> Ui.skipIcon(c, fill, text, cx, cy, back = false)
+                "format" -> centerText(c, tr(VideoFormat.names[app.videoFormat] ?: "2D"), cx, cy)
+                "adjust" -> Ui.tuneIcon(c, fill, cx, cy, 1f, text.color)  // dark on the selected (white) pill
+                "rotate" -> centerText(c, tr("旋轉"), cx, cy)
                 "float" -> {
                     // Label plus a small switch.
                     val on = app.store.adjustFloating
                     text.textAlign = Paint.Align.LEFT
-                    c.drawText("浮動", b.rect.left + 30f, cy - (text.descent() + text.ascent()) / 2f, text)
+                    c.drawText(tr("浮動"), b.rect.left + 30f, cy - (text.descent() + text.ascent()) / 2f, text)
                     text.textAlign = Paint.Align.CENTER
                     val sw = RectF(b.rect.right - 96f, cy - 20f, b.rect.right - 26f, cy + 20f)
                     fill.color = if (on) Color.rgb(64, 132, 255) else Color.argb(90, 255, 255, 255)
@@ -298,7 +321,7 @@ class PlayerBar(private val app: Player) : CanvasPanel() {
                     fill.color = Color.WHITE
                     c.drawCircle(if (on) sw.right - 20f else sw.left + 20f, cy, 15f, fill)
                 }
-                "exit" -> centerText(c, "影片庫", cx, cy)
+                "exit" -> centerText(c, tr("影片庫"), cx, cy)
             }
         }
         val cy = height / 4f
@@ -339,6 +362,7 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
     private class Slider(val id: String, val label: String, val min: Float, val max: Float, val step: Float,
                          val def: Float, val fmt: (Float) -> String, val ends: Pair<String, String>) {
         val track = RectF(); val minus = RectF(); val plus = RectF()
+        var left = 0f; var right = 0f  // its column
     }
 
     private val stereo = listOf(
@@ -374,23 +398,32 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
 
     private fun value(s: Slider): Float = app.adjustValue(s.id)
 
+    /**
+     * Two layouts on one surface (xr_app.cpp kAdjNarrowPxW / kAdjWidePxH): docked under the player bar it is as wide
+     * as the bar, sliders in two columns; floating at the hand (and in VR) one column, as before.
+     */
+    var wide = false
+        set(v) { if (field != v) { field = v; formatRects.clear(); invalidate() } }
+    private val lw get() = if (wide) width.toFloat() else 1536f
+    private val lh get() = if (wide) 860f else height.toFloat()
+
     private fun layout() {
         formatRects.clear(); buttons.clear()
         val pad = 40f
         val video = !app.streaming
         text.textSize = 38f
         var x = pad
-        if (video) {
+        // Floating at the hand it carries its own playback row; docked, the player bar right above has it.
+        if (video && !wide) {
             for (id in listOf("back5", "play", "fwd5")) { buttons[id] = RectF(x, 28f, x + 130f, 118f); x += 146f }
         }
-        var rx = width - pad
+        var rx = lw - pad
         buttons["close"] = RectF(rx - 90f, 28f, rx, 118f); rx -= 106f
-        val floatW = text.measureText("固定在底部") + 60f
-        // (浮動/固定 lives on the player bar now.)
-        val resetW = text.measureText("恢復預設") + 60f
+        val resetW = text.measureText(tr("恢復預設")) + 60f
         buttons["reset"] = RectF(rx - resetW, 28f, rx, 118f)
-        val cols = 4
-        val fw = (width - 2 * pad - (cols - 1) * 16f) / cols
+        // Formats: one row of eight when wide, two rows of four in a column.
+        val cols = if (wide) 8 else 4
+        val fw = (lw - 2 * pad - (cols - 1) * 16f) / cols
         formats.forEachIndexed { i, f ->
             val fx = pad + (i % cols) * (fw + 16f)
             val fy = 150f + (i / cols) * 104f
@@ -398,16 +431,22 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
         }
         val (list, toggles) = controls()
         sliders = list
-        var y = 400f
-        for (s in list) {
-            s.minus.set(pad + 260f, y - 40f, pad + 340f, y + 40f)
-            s.plus.set(width - pad - 230f, y - 40f, width - pad - 150f, y + 40f)
-            s.track.set(s.minus.right + 40f, y - 8f, s.plus.left - 40f, y + 8f)
-            y += 128f
+        val top = if (wide) 330f else 400f
+        val sliderCols = if (wide) 2 else 1
+        val gap = 80f
+        val cw = (lw - 2 * pad - (sliderCols - 1) * gap) / sliderCols
+        list.forEachIndexed { i, sl ->
+            val col = i % sliderCols
+            val y = top + (i / sliderCols) * 128f
+            sl.left = pad + col * (cw + gap); sl.right = sl.left + cw
+            sl.minus.set(sl.left + 220f, y - 40f, sl.left + 300f, y + 40f)
+            sl.plus.set(sl.right - 210f, y - 40f, sl.right - 130f, y + 40f)
+            sl.track.set(sl.minus.right + 40f, y - 8f, sl.plus.left - 40f, y + 8f)
         }
+        val y = top + ((list.size + sliderCols - 1) / sliderCols) * 128f
         var tx = pad
         for (t in toggles) {
-            val label = when (t) { "swap" -> "對調左右眼"; "rotate" -> "旋轉 90°"; else -> "重設視角" }
+            val label = tr(when (t) { "swap" -> "對調左右眼"; "rotate" -> "旋轉 90°"; else -> "重設視角" })
             val w = text.measureText(label) + 70f
             buttons[t] = RectF(tx, y - 44f, tx + w, y + 44f)
             tx += w + 16f
@@ -477,7 +516,7 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
     override fun draw(c: Canvas) {
         layout()
         fill.color = Color.argb(150, 20, 22, 26)
-        c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), 48f, 48f, fill)
+        c.drawRoundRect(RectF(0f, 0f, lw, lh), 48f, 48f, fill)
         text.color = Color.WHITE
         for ((id, r) in buttons) {
             if (app.streaming && id in listOf("back5", "play", "fwd5")) continue
@@ -486,14 +525,14 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
             text.textSize = 38f
             val label = when (id) {
                 "close" -> "✕"
-                "reset" -> "恢復預設"
-                "floating" -> if (app.store.adjustFloating) "浮動在手前" else "固定在底部"
+                "reset" -> tr("恢復預設")
+                "floating" -> tr(if (app.store.adjustFloating) "浮動在手前" else "固定在底部")
                 "play" -> if (app.playback.paused) "▶" else "❚❚"
-                "back5" -> "⟲ 5"
-                "fwd5" -> "5 ⟳"
-                "swap" -> "對調左右眼"
-                "resetView" -> "重設視角"
-                "rotate" -> "旋轉 90°"
+                "back5" -> "−5"
+                "fwd5" -> "+5"
+                "swap" -> tr("對調左右眼")
+                "resetView" -> tr("重設視角")
+                "rotate" -> tr("旋轉 90°")
                 else -> ""
             }
             centerText(c, label, r.centerX(), r.centerY())
@@ -502,7 +541,7 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
             val on = app.videoFormat == f
             pill(c, r, if (on) 235 else if (hover == "f$f") 80 else 36, if (on) Color.rgb(64, 132, 255) else Color.WHITE)
             text.textSize = 36f
-            centerText(c, VideoFormat.names[f] ?: "", r.centerX(), r.centerY())
+            centerText(c, Ui.fit(tr(VideoFormat.names[f] ?: ""), text, r.width() - 24f), r.centerX(), r.centerY())
         }
         for (s in sliders) {
             val v = value(s)
@@ -510,9 +549,9 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
             text.color = Color.WHITE
             val cy = s.track.centerY() - (text.descent() + text.ascent()) / 2f
             text.textAlign = Paint.Align.LEFT
-            c.drawText(s.label, 40f, cy, text)
+            c.drawText(tr(s.label), s.left, cy, text)
             text.textAlign = Paint.Align.RIGHT
-            c.drawText(s.fmt(v), width - 40f, cy, text)
+            c.drawText(s.fmt(v), s.right, cy, text)
             text.textAlign = Paint.Align.CENTER
             pill(c, s.minus, if (hover == "-${s.id}") 90 else 40); centerText(c, "−", s.minus.centerX(), s.minus.centerY())
             pill(c, s.plus, if (hover == "+${s.id}") 90 else 40); centerText(c, "+", s.plus.centerX(), s.plus.centerY())
@@ -526,15 +565,15 @@ class AdjustPanel(private val app: Player) : CanvasPanel() {
             text.textSize = 26f
             text.color = Color.argb(150, 255, 255, 255)
             text.textAlign = Paint.Align.LEFT
-            c.drawText(s.ends.first, s.track.left, s.track.bottom + 44f, text)
+            c.drawText(tr(s.ends.first), s.track.left, s.track.bottom + 44f, text)
             text.textAlign = Paint.Align.RIGHT
-            c.drawText(s.ends.second, s.track.right, s.track.bottom + 44f, text)
+            c.drawText(tr(s.ends.second), s.track.right, s.track.bottom + 44f, text)
             text.textAlign = Paint.Align.CENTER
         }
         if (VideoFormat.isImmersive(app.videoFormat)) {
             text.textSize = 28f
             text.color = Color.argb(170, 255, 255, 255)
-            centerText(c, "雙手捏住：拉開＝放大、旋轉＝轉動畫面", width / 2f, height - 36f)
+            centerText(c, tr("雙手捏住：拉開＝放大、旋轉＝轉動畫面"), lw / 2f, lh - 36f)
         }
     }
 }
@@ -574,18 +613,18 @@ class PerfOverlay(private val app: Player) : CanvasPanel() {
         val warn = Color.rgb(255, 200, 90)
         val bad = Color.rgb(255, 110, 100)
         val gpuColor = if (!timers) Color.WHITE else if (gpuTotal < budget * 0.8) ok else if (gpuTotal < budget) warn else bad
-        lines += (if (timers) "GPU %.1f ms".format(gpuTotal) else "GPU —") + "  ·  CPU %.1f ms  ·  顯示 %.0f Hz  ·  掉幀 %d"
+        lines += (if (timers) "GPU %.1f ms".format(gpuTotal) else "GPU —") + "  ·  CPU %.1f ms  ·  %.0f Hz  ·  drops %d"
             .format(cpu, hz, drops) to (if (drops > 0) bad else gpuColor)
-        if (timers) lines += "表面 %.1f · 環境 %.1f · 視窗 %.1f · 介面 %.1f · 手 %.1f"
+        if (timers) lines += "surface %.1f · env %.1f · window %.1f · ui %.1f · hands %.1f"
             .format(g[0], g[1], g[2], g[3], g[4]) to Color.argb(220, 255, 255, 255)
-        val fov = arrayOf("關", "低", "中", "高").getOrElse(stats.optInt("fov", -1)) { "—" }
-        lines += "網頁合成層 %s  ·  注視點 %s  ·  解析度 %d%%".format(
-            if (stats.optBoolean("layer")) "開" else "關", fov, (stats.optDouble("scale", 1.0) * 100).toInt()) to
+        val fov = arrayOf("off", "low", "mid", "high").getOrElse(stats.optInt("fov", -1)) { "—" }
+        lines += "layer %s  ·  foveation %s  ·  scale %d%%".format(
+            if (stats.optBoolean("layer")) "on" else "off", fov, (stats.optDouble("scale", 1.0) * 100).toInt()) to
             Color.argb(200, 255, 255, 255)
         val d = app.depthEngine
         val depthLine = if (d != null && android.os.SystemClock.uptimeMillis() - d.lastRunAt < 2000)
-            "深度 %d ms（%.0f 次/秒）".format(d.lastMs, depthRate) else "深度 閒置"
-        val streamLine = if (app.streaming) "  ·  串流（解碼）" + app.streamStatsLine() else ""
+            "depth %d ms (%.0f/s)".format(d.lastMs, depthRate) else "depth idle"
+        val streamLine = if (app.streaming) "" else ""
         lines += depthLine + streamLine to Color.argb(200, 255, 255, 255)
         text.textAlign = Paint.Align.LEFT
         var y = 72f
@@ -622,13 +661,16 @@ class CinemaMenu(private val app: Player) : CanvasPanel() {
     private fun rows(): List<Row> {
         val s = app.store
         val video = app.theater
-        val list = mutableListOf(Row("curve", if (s.cinemaCurve) "平面畫面" else "曲面畫面", 0), Row("env", "環境亮度", 5))
+        val list = mutableListOf(Row("curve", tr(if (s.cinemaCurve) "平面畫面" else "曲面畫面"), 0), Row("env", tr("環境亮度"), 5))
         if (video) {
-            list += Row("rotate", "旋轉 90°", 0)
-            list += Row("adjust", "調整畫面", 0)
+            list += Row("rotate", tr("旋轉 90°"), 0)
+            list += Row("adjust", tr("調整畫面"), 0)
+            list += Row("div", "", 4)
+            list += Row("library", tr("回到影片庫"), 0)
+        } else {
+            list += Row("div", "", 4)
+            list += Row("settings", tr("設定"), 0)
         }
-        list += Row("div", "", 4)
-        list += Row("library", "回到影片庫", 0)
         return list
     }
 
@@ -678,6 +720,7 @@ class CinemaMenu(private val app: Player) : CanvasPanel() {
         when (id) {
             "curve" -> app.setCurve(!s.cinemaCurve)
             "library" -> { app.setCinemaMenu(false); app.exitTheater() }
+            "settings" -> { app.setCinemaMenu(false); app.library.showSettings(true) }
             "rotate" -> app.rotateVideo()
             "adjust" -> { app.setCinemaMenu(false); app.toggleAdjust() }
         }
@@ -697,7 +740,8 @@ class CinemaMenu(private val app: Player) : CanvasPanel() {
             "download" -> { c.drawLine(cx, cy - 22, cx, cy + 10, p); c.drawLine(cx - 12, cy - 2, cx, cy + 10, p); c.drawLine(cx + 12, cy - 2, cx, cy + 10, p); c.drawLine(cx - 20, cy + 22, cx + 20, cy + 22, p) }
             "rotate" -> { c.drawArc(RectF(cx - 20, cy - 20, cx + 20, cy + 20), 30f, 290f, false, p); c.drawLine(cx + 17, cy - 10, cx + 22, cy + 2, p) }
             "library" -> { for (k in 0..1) for (j in 0..1) c.drawRoundRect(RectF(cx - 22 + j * 24, cy - 20 + k * 22, cx - 4 + j * 24, cy - 4 + k * 22), 4f, 4f, p) }
-            "adjust" -> { for (k in -1..1) { c.drawLine(cx - 22, cy + k * 14, cx + 22, cy + k * 14, p) }; c.drawCircle(cx - 8, cy - 14, 6f, p); c.drawCircle(cx + 10, cy + 14, 6f, p) }
+            "adjust" -> Ui.tuneIcon(c, fill, cx, cy, 0.85f)
+            "settings" -> { c.drawCircle(cx, cy, 10f, p); for (k in 0 until 8) { val a = k * Math.PI / 4; c.drawLine(cx + 16 * Math.cos(a).toFloat(), cy + 16 * Math.sin(a).toFloat(), cx + 24 * Math.cos(a).toFloat(), cy + 24 * Math.sin(a).toFloat(), p) } }
         }
     }
 

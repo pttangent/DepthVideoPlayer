@@ -63,6 +63,7 @@ private:
         Mat4 model = Mat4::identity();
         bool visible = false;
         float alpha = 0;  // fades toward visible: panels ease in and fade out rather than pop
+        float uFrac = 1, vFrac = 1;  // the part of the surface in use (from its top-left), e.g. the adjust layouts
     };
 
     // Direct touch with the index fingertip (hand tracking).

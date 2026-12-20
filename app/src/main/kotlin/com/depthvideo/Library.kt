@@ -29,6 +29,12 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
     private val thumbs = HashMap<Uri, Bitmap?>()
     private val tiles = ArrayList<Pair<Int, RectF>>()
     private var message = ""
+    private var refreshing = false
+    /** The Settings screen replaces the grid (⋯ menu or the gear in the header). */
+    var settings = false
+        private set
+
+    fun showSettings(on: Boolean) { settings = on; hover = -1; pressed = -1; invalidate() }
 
     private val cols = 4
     private val pad get() = width * 0.035f
@@ -37,7 +43,10 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
     private val headerH get() = 170f
     private val visibleRows get() = ((height - headerH - 120f) / (tileH + pad)).toInt().coerceAtLeast(1)
 
-    fun reload() {
+    /** [announce]: the refresh button was pressed, so say what was found (otherwise it looks like nothing happened). */
+    fun reload(announce: Boolean = false) {
+        refreshing = true
+        invalidate()
         Thread {
             val list = ArrayList<Video>()
             val message = try {
@@ -51,13 +60,15 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
                     }
                 }
                 android.util.Log.i("DepthVideo", "Library: ${list.size} videos")
-                if (list.isEmpty()) "頭顯裡還沒有影片。把影片放進 Movies 或 Download 資料夾後，捏一下「重新整理」。" else ""
+                if (list.isEmpty()) "頭顯裡還沒有影片。把影片放進 Movies 或 Download 資料夾後，按「重新整理」。" else ""
             } catch (e: SecurityException) {
                 "需要「檔案與媒體」權限才能列出影片。"
             }
             activity.runOnUiThread {
                 videos = list
                 this.message = message
+                refreshing = false
+                if (announce) toast(if (list.isEmpty()) tr(message) else tr("%d 部影片").format(list.size))
                 selected = selected.coerceIn(0, (list.size - 1).coerceAtLeast(0))
                 invalidate()
             }
@@ -103,18 +114,27 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
 
     // ---------------------------------------------------------------- pointer (page pixels)
 
-    private val refreshRect get() = RectF(width - pad - 300f, 40f, width - pad, 130f)
+    // Header buttons: Refresh (icon + label) and Settings (gear), top right.
+    private val settingsRect get() = RectF(width - pad - 100f, 40f, width - pad, 130f)
+    private val refreshRect: RectF get() {
+        text.textSize = 38f
+        val w = text.measureText(tr("重新整理")) + 130f
+        return RectF(settingsRect.left - 20f - w, 40f, settingsRect.left - 20f, 130f)
+    }
 
     override fun pointer(action: Int, x: Float, y: Float) {
+        if (settings) { settingsPointer(action, x, y); return }
         val hit = when {
             refreshRect.contains(x, y) -> -2
+            settingsRect.contains(x, y) -> -3
             else -> tiles.firstOrNull { it.second.contains(x, y) }?.first ?: -1
         }
         when (action) {
             0 -> pressed = hit
             2 -> {
                 if (hit == pressed) when {
-                    hit == -2 -> reload()
+                    hit == -2 -> reload(announce = true)
+                    hit == -3 -> showSettings(true)
                     hit >= 0 -> { selected = hit; playSelected() }
                 }
                 pressed = -1
@@ -145,21 +165,26 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
     override fun draw(c: Canvas) {
         c.drawColor(Color.rgb(18, 19, 23))
         tiles.clear()
+        if (settings) { drawSettings(c); return }
         text.textAlign = Paint.Align.LEFT
         text.color = Color.WHITE
         text.textSize = 72f
         c.drawText("Depth Video Player", pad, 110f, text)
         text.textSize = 36f
         text.color = Color.argb(150, 255, 255, 255)
-        c.drawText(if (videos.isEmpty()) "" else "${videos.size} 部影片", pad + 700f, 108f, text)
+        c.drawText(if (videos.isEmpty()) "" else tr("%d 部影片").format(videos.size), pad + 700f, 108f, text)
         val rr = refreshRect
         pill(c, rr, Ui.fillAlpha(hover == -2, pressed == -2, false))
-        text.textAlign = Paint.Align.CENTER; text.color = Color.WHITE; text.textSize = 38f
-        centerText(c, "重新整理", rr.centerX(), rr.centerY())
+        refreshIcon(c, rr.left + 52f, rr.centerY())
+        text.textAlign = Paint.Align.LEFT; text.color = Color.WHITE; text.textSize = 38f
+        c.drawText(tr("重新整理"), rr.left + 92f, rr.centerY() - (text.descent() + text.ascent()) / 2f, text)
+        val sr = settingsRect
+        pill(c, sr, Ui.fillAlpha(hover == -3, pressed == -3, false))
+        gearIcon(c, sr.centerX(), sr.centerY())
 
         if (message.isNotEmpty()) {
             text.textSize = 44f; text.color = Color.argb(200, 255, 255, 255)
-            centerText(c, Ui.fit(message, text, width - pad * 2), width / 2f, height / 2f)
+            centerText(c, Ui.fit(tr(message), text, width - pad * 2), width / 2f, height / 2f)
         }
         val first = scroll * cols
         val last = minOf(videos.size, first + visibleRows * cols)
@@ -216,7 +241,168 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
         c.drawRoundRect(foot, 36f, 36f, fill)
         text.textAlign = Paint.Align.CENTER; text.textSize = 36f
         text.color = if (toastText.isEmpty()) Color.argb(130, 255, 255, 255) else Color.WHITE
-        centerText(c, toastText.ifEmpty { "拇指：左右滑＝左右　前推／後拉＝上下　點一下＝播放" }, foot.centerX(), foot.centerY())
+        centerText(c, Ui.fit(toastText.ifEmpty { tr("拇指：左右滑＝左右　前推／後拉＝上下　點一下＝播放") }, text, foot.width() - 40f),
+            foot.centerX(), foot.centerY())
+    }
+
+    // ---------------------------------------------------------------- icons
+
+    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 6f; strokeCap = Paint.Cap.ROUND; color = Color.WHITE
+    }
+
+    /** Refresh: an open circle with an arrowhead; it turns while a scan runs. */
+    private fun refreshIcon(c: Canvas, cx: Float, cy: Float) {
+        val r = 18f
+        c.save()
+        if (refreshing) { c.rotate((android.os.SystemClock.uptimeMillis() % 1000) * 0.36f, cx, cy); handler.postDelayed({ invalidate() }, 33) }
+        c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -60f, 290f, false, icon)
+        // Arrowhead at the arc's open end (-60°), pointing along the turn.
+        val a = Math.toRadians(-60.0)
+        val ex = cx + r * Math.cos(a).toFloat(); val ey = cy + r * Math.sin(a).toFloat()
+        val p = android.graphics.Path()
+        p.moveTo(ex + 11f, ey - 2f); p.lineTo(ex - 3f, ey - 12f); p.lineTo(ex - 4f, ey + 7f); p.close()
+        fill.color = Color.WHITE
+        c.drawPath(p, fill)
+        c.restore()
+    }
+
+    /** Settings: a toothed wheel (blunt square teeth, so it doesn't read as the brightness sun). */
+    private fun gearIcon(c: Canvas, cx: Float, cy: Float) {
+        fill.color = Color.WHITE
+        val path = android.graphics.Path()
+        val teeth = 8
+        for (k in 0 until teeth * 2) {
+            val a0 = (k - 0.5) * Math.PI / teeth
+            val a1 = (k + 0.5) * Math.PI / teeth
+            val r = if (k % 2 == 0) 26.0 else 19.0
+            val x0 = cx + r * Math.cos(a0); val y0 = cy + r * Math.sin(a0)
+            val x1 = cx + r * Math.cos(a1); val y1 = cy + r * Math.sin(a1)
+            if (k == 0) path.moveTo(x0.toFloat(), y0.toFloat()) else path.lineTo(x0.toFloat(), y0.toFloat())
+            path.lineTo(x1.toFloat(), y1.toFloat())
+        }
+        path.close()
+        path.addCircle(cx, cy, 8f, android.graphics.Path.Direction.CCW)
+        path.fillType = android.graphics.Path.FillType.EVEN_ODD
+        c.drawPath(path, fill)
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    private val settingsHits = LinkedHashMap<String, RectF>()
+    private var qr: Bitmap? = null
+
+    private fun qrBitmap(): Bitmap {
+        qr?.let { return it }
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(PROJECT_URL, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
+        val b = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888)
+        for (y in 0 until m.height) for (x in 0 until m.width) b.setPixel(x, y, if (m.get(x, y)) Color.BLACK else Color.WHITE)
+        qr = b
+        return b
+    }
+
+    private fun settingsPointer(action: Int, x: Float, y: Float) {
+        val hit = settingsHits.entries.firstOrNull { it.value.contains(x, y) }?.key
+        val h = hit?.hashCode() ?: -1
+        when (action) {
+            0 -> pressed = h
+            2 -> {
+                if (h == pressed && hit != null) when {
+                    hit == "back" -> showSettings(false)
+                    hit.startsWith("lang:") -> app.setLanguage(hit.removePrefix("lang:"))
+                }
+                pressed = -1
+            }
+        }
+        if (h != hover || action == 0 || action == 2) { hover = h; invalidate() }
+    }
+
+    private fun drawSettings(c: Canvas) {
+        settingsHits.clear()
+        val back = RectF(pad, 40f, pad + 100f, 130f)
+        settingsHits["back"] = back
+        pill(c, back, Ui.fillAlpha(hover == "back".hashCode(), pressed == "back".hashCode(), false))
+        icon.strokeWidth = 7f
+        c.drawLine(back.centerX() + 8f, back.centerY() - 18f, back.centerX() - 10f, back.centerY(), icon)
+        c.drawLine(back.centerX() - 10f, back.centerY(), back.centerX() + 8f, back.centerY() + 18f, icon)
+        icon.strokeWidth = 6f
+        text.textAlign = Paint.Align.LEFT; text.color = Color.WHITE; text.textSize = 64f
+        c.drawText(tr("設定"), back.right + 36f, 110f, text)
+        text.textAlign = Paint.Align.RIGHT; text.textSize = 32f; text.color = Color.argb(140, 255, 255, 255)
+        c.drawText("Depth Video Player · " + tr("版本 %s").format(BuildConfig.VERSION_NAME), width - pad, 104f, text)
+
+        // Language: Auto and the four languages, each in its own name.
+        var y = 230f
+        text.textAlign = Paint.Align.LEFT; text.textSize = 44f; text.color = Color.WHITE
+        c.drawText(tr("語言"), pad, y, text)
+        y += 40f
+        val choice = app.store.language
+        val opts = listOf(I18n.AUTO) + I18n.languages
+        val gap = 20f
+        val ow = (width - 2 * pad - gap * (opts.size - 1)) / opts.size
+        opts.forEachIndexed { i, l ->
+            val r = RectF(pad + i * (ow + gap), y, pad + i * (ow + gap) + ow, y + 100f)
+            settingsHits["lang:$l"] = r
+            val on = l == choice
+            val k = "lang:$l".hashCode()
+            pill(c, r, if (on) 235 else Ui.fillAlpha(hover == k, pressed == k, false), if (on) Color.rgb(64, 132, 255) else Color.WHITE)
+            text.textAlign = Paint.Align.CENTER; text.textSize = 40f; text.color = Color.WHITE
+            centerText(c, if (l == I18n.AUTO) tr("自動") else I18n.nativeNames[l]!!, r.centerX(), r.centerY())
+        }
+
+        // Two cards: the open-source project (QR + link) and support (placeholder until the tip link exists).
+        val top = y + 170f
+        val cw = (width - 2 * pad - 40f) / 2
+        val cardH = height - top - pad
+        for (k in 0..1) {
+            val card = RectF(pad + k * (cw + 40f), top, pad + k * (cw + 40f) + cw, top + cardH)
+            fill.color = Color.argb(22, 255, 255, 255)
+            c.drawRoundRect(card, 40f, 40f, fill)
+            val q = minOf(cardH - 120f, cw * 0.42f)
+            val qrRect = RectF(card.left + 50f, card.top + 60f, card.left + 50f + q, card.top + 60f + q)
+            val tx = qrRect.right + 50f
+            val tw = card.right - 50f - tx
+            text.textAlign = Paint.Align.LEFT; text.color = Color.WHITE; text.textSize = 48f
+            c.drawText(tr(if (k == 0) "開源專案" else "支持開發"), tx, card.top + 120f, text)
+            if (k == 0) {
+                fill.color = Color.WHITE
+                c.drawRoundRect(qrRect, 18f, 18f, fill)
+                val inset = q * 0.04f
+                c.drawBitmap(qrBitmap(), null, RectF(qrRect.left + inset, qrRect.top + inset, qrRect.right - inset, qrRect.bottom - inset), null)
+                val y1 = wrap(c, PROJECT_URL.removePrefix("https://").replace("/", "/\u200B"), tx, card.top + 190f, tw,
+                    Color.rgb(120, 176, 255))
+                wrap(c, tr("免費、開源（MIT 授權）。用手機掃描 QR code 開啟專案頁。"), tx, y1 + 30f, tw)
+            } else {
+                // Placeholder: a dashed square where the tip QR code will go.
+                val dash = Paint(icon).apply { strokeWidth = 4f; color = Color.argb(110, 255, 255, 255)
+                    pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f, 14f), 0f) }
+                c.drawRoundRect(qrRect, 18f, 18f, dash)
+                wrap(c, tr("打賞連結即將推出。"), tx, card.top + 200f, tw)
+            }
+        }
+    }
+
+    /** Left-aligned text wrapped to [w] pixels (no hyphenation; CJK breaks anywhere). */
+    private fun wrap(c: Canvas, s: String, x: Float, y0: Float, w: Float, color: Int = Color.argb(190, 255, 255, 255)): Float {
+        text.textAlign = Paint.Align.LEFT; text.textSize = 34f; text.color = color
+        var y = y0
+        var rest = s
+        while (rest.isNotEmpty()) {
+            var n = text.breakText(rest, true, w, null).coerceAtLeast(1)
+            if (n < rest.length) {
+                val sp = maxOf(rest.lastIndexOf(' ', n), rest.lastIndexOf('\u200B', n))
+                if (sp > 0) n = sp + 1
+            }
+            c.drawText(rest.substring(0, n).replace("\u200B", "").trim(), x, y, text)
+            rest = rest.substring(n)
+            y += 50f
+        }
+        return y
+    }
+
+    companion object {
+        const val PROJECT_URL = "https://github.com/pttangent/DepthVideoPlayer"
     }
 
     private fun fmt(s: Long): String =

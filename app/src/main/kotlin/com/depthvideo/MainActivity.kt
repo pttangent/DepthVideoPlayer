@@ -41,6 +41,10 @@ class MainActivity : NativeActivity() {
                 if (intent.hasExtra("gesture")) player.onMicrogesture(intent.getIntExtra("gesture", 4))
                 if (intent.hasExtra("format")) player.setVideoFormat(intent.getIntExtra("format", 0))
                 if (intent.getBooleanExtra("rotate", false)) player.rotateVideo()
+                if (intent.getBooleanExtra("adjust", false)) player.toggleAdjust()
+                intent.getStringExtra("lang")?.let { player.setLanguage(it) }
+                if (intent.hasExtra("settings")) player.library.showSettings(intent.getBooleanExtra("settings", true))
+                if (intent.hasExtra("tapX")) { val x = intent.getFloatExtra("tapX", 0f); val y = intent.getFloatExtra("tapY", 0f); player.onScreenPointer(0, x, y); player.onScreenPointer(2, x, y) }
                 if (intent.hasExtra("cinemacmd")) player.onCinemaCommand(intent.getIntExtra("cinemacmd", 0))
                 if (intent.hasExtra("curve")) player.setCurve(intent.getBooleanExtra("curve", false))
                 if (intent.getBooleanExtra("library", false)) player.exitTheater()
