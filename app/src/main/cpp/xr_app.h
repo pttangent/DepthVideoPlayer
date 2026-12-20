@@ -133,6 +133,9 @@ private:
     void pressAt(int where);
     // VR drag ball (tap the picture in VR to show it; drag it to turn the view).
     bool ballVisible_ = false;
+    bool ballByThumb_ = false;   // the ball is being dragged by a thumb hold (aim at it, thumb on the index finger)
+    void startBallDrag(int hand);
+    bool vrPaused() const;
     float ballPos_[3] = {}, ballDist_ = 1.1f, ballH0_ = 0, ballE0_ = 0, ballYaw0_ = 0, ballPitch0_ = 0;
     std::chrono::steady_clock::time_point ballSeenAt_;
     bool adjPlaced_ = false;

@@ -1204,6 +1204,7 @@ void XrApp::hitTest(Hand& hand) {
         hand.pageY = y;
         if (hand.target == Target::None) {
             Target tg = Target::None;
+            const bool vrNow = gL.theater && immersiveFormat(gL.format);
             // Corner handles (visionOS-style): a generous zone around each glass corner, mostly outside the page.
             const float ax = std::fabs(x), ay = std::fabs(y - kPageY);
             const float cx = gL.glassW * 0.5f, cy = gL.glassH * 0.5f;
@@ -1211,7 +1212,9 @@ void XrApp::hitTest(Hand& hand) {
                 !(gL.theater && panels_[0].visible && y < kPageY))  // bottom corners sit under the player bar
                 tg = Target::Resize;
             else if (inRect(x, y, 0, kPageY, gL.pageW, gL.pageH)) tg = Target::Page;
-            else if (inRect(x, y, -dotX(), grabY(), 0.08f * uiScale(), 0.07f * uiScale())) tg = Target::CinemaMenu;
+            else if (vrNow) {
+                // VR video: no window bar; the player bar carries adjust and back.
+            } else if (inRect(x, y, -dotX(), grabY(), 0.08f * uiScale(), 0.07f * uiScale())) tg = Target::CinemaMenu;
             else if ((gL.theater || gL.mode > 0) && inRect(x, y, dotX(), grabY(), 0.08f * uiScale(), 0.07f * uiScale()))
                 tg = Target::CinemaExit;
             else if (inRect(x, y, 0, grabY(), kGrabHitW, kGrabHitH)) tg = Target::Grab;
@@ -1676,6 +1679,26 @@ bool XrApp::handRaised(const Hand& h) const {
     return fwd > 0.12f;  // in front of the body, where the user can see it
 }
 
+bool XrApp::vrPaused() const {
+    // In VR the player bar is shown only while paused.
+    return gL.theater && immersiveFormat(gL.format) && panels_[0].visible;
+}
+
+void XrApp::startBallDrag(int i) {
+    const Hand& h = hands_[i];
+    float d[3], l = 0;
+    for (int k = 0; k < 3; ++k) { d[k] = ballPos_[k] - headPos_[k]; l += d[k] * d[k]; }
+    ballDist_ = std::max(std::sqrt(l), 0.3f);
+    ballH0_ = std::atan2(d[0], -d[2]);
+    ballE0_ = std::atan2(d[1], std::sqrt(d[0] * d[0] + d[2] * d[2]));
+    ballYaw0_ = gViewYaw; ballPitch0_ = gViewPitch;
+    grabDist_ = h.hitDist;
+    for (int k = 0; k < 3; ++k) grabOffset_[k] = ballPos_[k] - (h.origin[k] + h.dir[k] * grabDist_);
+    captureHand_ = i;
+    captureTarget_ = Target::Ball;
+    ballByThumb_ = false;
+}
+
 void XrApp::updateThumbHold() {
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     auto notify = [&](int code) {
@@ -1689,8 +1712,21 @@ void XrApp::updateThumbHold() {
         reportView();
         notify(7);  // hold ended
     };
-    // Thumb hold retired (PT 2026-12-21): the window moves by its grab bar, the VR view by the drag ball.
-    const bool enabled = false;
+    // Thumb hold (PT 2026-12-21): only on the VR drag ball. Aim the ray at the ball, rest the thumb on the side of the
+    // index finger, move the hand to turn the view, lift the thumb to let go. Anywhere else it does nothing (resting
+    // hands triggered it when it moved the window).
+    const bool enabled = gL.theater && immersiveFormat(gL.format);
+    // Paused VR video: the ball waits in front of the user.
+    if (vrPaused() && !ballVisible_) {
+        const XrQuaternionf& q = views_[0].pose.orientation;
+        float fx = -2.0f * (q.x * q.z + q.w * q.y), fz = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
+        const float n = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
+        ballPos_[0] = headPos_[0] + fx / n * 1.0f;
+        ballPos_[1] = headPos_[1] - 0.10f;
+        ballPos_[2] = headPos_[2] + fz / n * 1.0f;
+        ballVisible_ = true;
+        ballSeenAt_ = std::chrono::steady_clock::now();
+    }
     // Distance from a point to a segment.
     auto segDist = [](const XrVector3f& p, const XrVector3f& a, const XrVector3f& b) {
         const float ab[3] = {b.x - a.x, b.y - a.y, b.z - a.z}, ap[3] = {p.x - a.x, p.y - a.y, p.z - a.z};
@@ -1703,7 +1739,7 @@ void XrApp::updateThumbHold() {
     for (int i = 0; i < 2; ++i) {
         const Hand& h = hands_[i];
         bool touching = false, released = true;
-        if (enabled && h.jointsValid && (holdHand_ == i || handRaised(h))) {
+        if (enabled && h.jointsValid && (holdHand_ == i || (h.target == Target::Ball && captureHand_ < 0))) {
             const XrVector3f& thumb = h.joints[XR_HAND_JOINT_THUMB_TIP_EXT].position;
             const XrVector3f& prox = h.joints[XR_HAND_JOINT_INDEX_PROXIMAL_EXT].position;
             const XrVector3f& mid = h.joints[XR_HAND_JOINT_INDEX_INTERMEDIATE_EXT].position;
@@ -1737,10 +1773,12 @@ void XrApp::updateThumbHold() {
             const float fl = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
             holdFwd_[0] = fx / fl; holdFwd_[1] = 0; holdFwd_[2] = fz / fl;
             holdRight_[0] = -holdFwd_[2]; holdRight_[1] = 0; holdRight_[2] = holdFwd_[0];
-            notify(immersiveFormat(gL.format) ? 8 : 6);  // hold started: 6 move screen, 8 turn view
+            // The ball is dragged exactly as with a pinch; the thumb lifting lets go.
+            startBallDrag(i);
+            ballByThumb_ = true;
         }
     }
-    if (holdHand_ < 0) return;
+    if (holdHand_ < 0 || ballByThumb_) return;
     const XrVector3f& palm = hands_[holdHand_].joints[XR_HAND_JOINT_PALM_EXT].position;
     const float d[3] = {palm.x - holdPalm0_[0], palm.y - holdPalm0_[1], palm.z - holdPalm0_[2]};
     const float dx = d[0] * holdRight_[0] + d[2] * holdRight_[2];
@@ -2164,7 +2202,8 @@ void XrApp::updatePointer() {
 
     if (captureHand_ >= 0) {
         Hand& h = hands_[captureHand_];
-        const bool released = !h.poseValid || h.trigger < kRelease;
+        const bool released = ballByThumb_ ? (!h.poseValid || holdHand_ != captureHand_)
+                                           : (!h.poseValid || h.trigger < kRelease);
         switch (captureTarget_) {
             case Target::Page:
                 if (h.pageOk) sendPage(released ? kUp : kMove, h.pageX, h.pageY);
@@ -2308,6 +2347,7 @@ void XrApp::updatePointer() {
         if (released) {
             captureHand_ = -1;
             captureTarget_ = Target::None;
+            ballByThumb_ = false;
         }
     } else {
         for (int i = 1; i >= 0; --i) {  // right hand first
@@ -2323,16 +2363,7 @@ void XrApp::updatePointer() {
                 continue;
             }
             if (h.target == Target::Ball) {
-                float d[3], l = 0;
-                for (int k = 0; k < 3; ++k) { d[k] = ballPos_[k] - headPos_[k]; l += d[k] * d[k]; }
-                ballDist_ = std::max(std::sqrt(l), 0.3f);
-                ballH0_ = std::atan2(d[0], -d[2]);
-                ballE0_ = std::atan2(d[1], std::sqrt(d[0] * d[0] + d[2] * d[2]));
-                ballYaw0_ = gViewYaw; ballPitch0_ = gViewPitch;
-                grabDist_ = h.hitDist;
-                for (int k = 0; k < 3; ++k) grabOffset_[k] = ballPos_[k] - (h.origin[k] + h.dir[k] * grabDist_);
-                captureHand_ = i;
-                captureTarget_ = Target::Ball;
+                startBallDrag(i);
                 continue;
             }
             if (h.target == Target::Page) {
@@ -2637,7 +2668,8 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
         }
     }
 
-    // Grab handle.
+    // Grab handle (not around a VR video: the player bar carries adjust and back there).
+    if (!(gL.theater && immersiveFormat(gL.format))) {
     bool grabHot = captureTarget_ == Target::Grab;
     for (const auto& h : hands_) grabHot = grabHot || h.target == Target::Grab;
     const float gw = grabHot ? kGrabW * 1.15f : kGrabW;
@@ -2669,11 +2701,14 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
         }
     }
 
-    // VR drag ball: a soft white disc that always faces the user; gone 3 s after the last touch.
+    }
+
+    // VR drag ball: a soft white disc that always faces the user. Shown while paused; otherwise gone 3 s after the
+    // last touch.
     if (ballVisible_) {
         const bool vr = gL.theater && immersiveFormat(gL.format);
         const bool held = captureTarget_ == Target::Ball;
-        if (!vr || (!held && std::chrono::steady_clock::now() - ballSeenAt_ > std::chrono::seconds(3))) {
+        if (!vr || (!held && !vrPaused() && std::chrono::steady_clock::now() - ballSeenAt_ > std::chrono::seconds(3))) {
             ballVisible_ = false;
         } else {
             bool hot = held;
