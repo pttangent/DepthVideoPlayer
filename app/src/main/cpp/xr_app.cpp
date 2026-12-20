@@ -1121,17 +1121,6 @@ void XrApp::hitTest(Hand& hand) {
     };
 
     // Theater lamp slider, shown while the user looks at a sconce.
-    // VR drag ball.
-    if (ballVisible_) {
-        float oc[3], b = 0, c = 0;
-        for (int k = 0; k < 3; ++k) { oc[k] = hand.origin[k] - ballPos_[k]; b += oc[k] * hand.dir[k]; c += oc[k] * oc[k]; }
-        const float r = kBallR * 1.6f, disc = b * b - (c - r * r);
-        if (disc >= 0 && -b - std::sqrt(disc) > 0) {
-            hand.target = Target::Ball;
-            hand.hitDist = -b - std::sqrt(disc);
-            return;
-        }
-    }
     if (lampFade_ > 0.5f) {
         float lx, ly;
         if (lampRay(hand, lx, ly) && std::fabs(lx) < 0.08f && std::fabs(ly) < 0.21f) {
@@ -1180,6 +1169,17 @@ void XrApp::hitTest(Hand& hand) {
             hand.target = Target::Panel;
             hand.panel = pi;
             hand.hitX = px; hand.hitY = py; hand.hitZ = kSurfZ; hand.hitDist = pt;
+            return;
+        }
+    }
+    // VR drag ball (after the panels: it rides on the ray, so it must not cover them).
+    if (ballVisible_) {
+        float oc[3], b = 0, c = 0;
+        for (int k = 0; k < 3; ++k) { oc[k] = hand.origin[k] - ballPos_[k]; b += oc[k] * hand.dir[k]; c += oc[k] * oc[k]; }
+        const float r = kBallR * 1.6f, disc = b * b - (c - r * r);
+        if (disc >= 0 && -b - std::sqrt(disc) > 0) {
+            hand.target = Target::Ball;
+            hand.hitDist = -b - std::sqrt(disc);
             return;
         }
     }
@@ -1611,6 +1611,7 @@ void XrApp::layoutPanels() {
         adj.vFrac = 1.0f;
         adj.h = adj.w * kAdjustPxH / kAdjNarrowPxW;
         // Just in front of the thumb tip (PT's choice), along the head -> thumb line.
+        const bool besideBall = ballVisible_ && gL.theater && immersiveFormat(gL.format);
         const Hand& h = hands_[lastGestureHand_];
         float tip[3];
         for (int k = 0; k < 3; ++k)
@@ -1627,6 +1628,20 @@ void XrApp::layoutPanels() {
         const float yaw = std::atan2(dx, dz);
         const float pitch = std::atan2(dy, std::sqrt(dx * dx + dz * dz));
         adj.model = Mat4::translation(p[0], p[1], p[2]) * Mat4::rotationY(yaw) * Mat4::rotationX(-pitch);
+        if (besideBall) {
+            // VR: the first time, the controls open just to the right of the ball, facing the user; once moved
+            // they come back where they were put (adjPlaced_).
+            float d2[3];
+            for (int k = 0; k < 3; ++k) d2[k] = ballPos_[k] - headPos_[k];
+            const float fl = std::max(std::sqrt(d2[0] * d2[0] + d2[2] * d2[2]), 1e-3f);
+            const float right[3] = {-d2[2] / fl, 0, d2[0] / fl};
+            const float off = adj.w * 0.5f + kBallR + 0.06f;
+            float q[3];
+            for (int k = 0; k < 3; ++k) q[k] = ballPos_[k] + right[k] * off;
+            const float ex = headPos_[0] - q[0], ey = headPos_[1] - q[1], ez = headPos_[2] - q[2];
+            adj.model = Mat4::translation(q[0], q[1], q[2]) * Mat4::rotationY(std::atan2(ex, ez)) *
+                        Mat4::rotationX(-std::atan2(ey, std::sqrt(ex * ex + ez * ez)));
+        }
     }
     if (!gL.theater) adjPlaced_ = false;
     if (adjPlaced_ && (adj.visible || handBar)) adj.model = Mat4::fromArray(adjModel_);  // where the user dragged it
@@ -1728,6 +1743,19 @@ float XrApp::screenCurve() const {
     return std::min(std::max(std::sqrt(d), 1.2f), 8.0f);
 }
 
+int XrApp::rayHand() const {
+    if (!hands_[0].poseValid) return 1;
+    if (!hands_[1].poseValid) return 0;
+    return hands_[0].trigger > hands_[1].trigger + 0.05f ? 0 : 1;
+}
+
+bool XrApp::rayAt(float dist, float out[3]) const {
+    const Hand& h = hands_[rayHand()];
+    if (!h.poseValid) return false;
+    for (int k = 0; k < 3; ++k) out[k] = h.origin[k] + h.dir[k] * dist;
+    return true;
+}
+
 bool XrApp::vrPaused() const {
     // In VR the player bar is shown only while paused.
     return gL.theater && immersiveFormat(gL.format) && panels_[0].visible;
@@ -1766,7 +1794,10 @@ void XrApp::updateThumbHold() {
     // hands triggered it when it moved the window).
     const bool enabled = gL.theater && immersiveFormat(gL.format);
     // Paused VR video: the ball waits in front of the user.
-    if (vrPaused() && !ballVisible_) {
+    if (vrPaused() && !ballVisible_ && rayAt(1.1f, ballPos_)) {
+        ballVisible_ = true;
+        ballSeenAt_ = std::chrono::steady_clock::now();
+    } else if (vrPaused() && !ballVisible_) {
         const XrQuaternionf& q = views_[0].pose.orientation;
         float fx = -2.0f * (q.x * q.z + q.w * q.y), fz = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
         const float n = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
@@ -2245,6 +2276,11 @@ void XrApp::updatePointer() {
         hitTest(h);
         hitTestSide(h);
         if (h.nearPoke) h.target = Target::None;  // touching with the fingertip: no ray
+    }
+    // The VR ball always sits where the hand points (1.1 m out), so it is never somewhere else to look for.
+    if (ballVisible_ && captureTarget_ != Target::Ball) {
+        const Hand& rh = hands_[rayHand()];
+        if (rh.poseValid && rh.target != Target::Panel && rh.target != Target::PanelGrab) rayAt(1.1f, ballPos_);
     }
 
     constexpr float kPress = 0.65f, kRelease = 0.35f;
@@ -2767,11 +2803,11 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
             const float dx = eye[0] - ballPos_[0], dy = eye[1] - ballPos_[1], dz = eye[2] - ballPos_[2];
             const Mat4 bm = Mat4::translation(ballPos_[0], ballPos_[1], ballPos_[2]) * Mat4::rotationY(std::atan2(dx, dz)) *
                             Mat4::rotationX(-std::atan2(dy, std::sqrt(dx * dx + dz * dz)));
-            const float r = kBallR * (hot ? 1.2f : 1.0f);
-            renderer_.drawRoundedQuad(bm, r * 2.3f, r * 2.3f, r * 1.15f, {0.05f, 0.05f, 0.06f, 0.35f});  // soft shadow ring
-            renderer_.drawRoundedQuad(bm * Mat4::translation(0, 0, 0.001f), r * 2, r * 2, r, {1, 1, 1, hot ? 0.95f : 0.8f});
-            renderer_.drawRoundedQuad(bm * Mat4::translation(0, 0, 0.002f), r * 0.7f, r * 0.7f, r * 0.35f,
-                                      {0.55f, 0.65f, 0.8f, 0.9f});
+            // Same glass as the panels: a translucent disc with the bevel edge, a white dot in the middle.
+            const float r = kBallR * (hot ? 1.15f : 1.0f);
+            renderer_.drawGlass(bm, r * 2, r * 2, r, 0.006f, {0.13f, 0.135f, 0.15f, 0.62f}, hot ? 1.0f : 0.85f);
+            renderer_.drawRoundedQuad(bm * Mat4::translation(0, 0, 0.002f), r * 0.42f, r * 0.42f, r * 0.21f,
+                                      {1, 1, 1, hot ? 0.95f : 0.75f});
         }
     }
 

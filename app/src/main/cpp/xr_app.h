@@ -137,7 +137,9 @@ private:
     bool ballByThumb_ = false;   // the ball is being dragged by a thumb hold (aim at it, thumb on the index finger)
     void startBallDrag(int hand);
     bool vrPaused() const;
-    float screenCurve() const;  // Focus curve radius (m), 0 = flat
+    float screenCurve() const;
+    int rayHand() const;          // the hand that points (the one pinching harder; right on a tie)
+    bool rayAt(float dist, float out[3]) const;  // Focus curve radius (m), 0 = flat
     float ballPos_[3] = {}, ballDist_ = 1.1f, ballH0_ = 0, ballE0_ = 0, ballYaw0_ = 0, ballPitch0_ = 0;
     std::chrono::steady_clock::time_point ballSeenAt_;
     bool adjPlaced_ = false;
