@@ -36,7 +36,8 @@ class MainActivity : NativeActivity() {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
 
         // Test hook: adb shell am broadcast -a com.depthvideo.DEBUG --ei gesture 1 | --ei format 1 | --ez library true
-        debugReceiver = object : BroadcastReceiver() {
+        // Debug builds only: a release must not take commands from other apps.
+        if (BuildConfig.DEBUG) debugReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.hasExtra("gesture")) player.onMicrogesture(intent.getIntExtra("gesture", 4))
                 if (intent.hasExtra("format")) player.setVideoFormat(intent.getIntExtra("format", 0))
@@ -53,7 +54,7 @@ class MainActivity : NativeActivity() {
             }
         }
         @Suppress("UnspecifiedRegisterReceiverFlag")
-        registerReceiver(debugReceiver, IntentFilter("com.depthvideo.DEBUG"))
+        debugReceiver?.let { registerReceiver(it, IntentFilter("com.depthvideo.DEBUG")) }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {

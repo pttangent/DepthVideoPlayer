@@ -12,3 +12,8 @@ tools/mathdepth/out/
 # Model sources (re-exported copies ship in app/src/main/assets/models)
 /models/
 recordings/
+# Release signing (keep the keystore and its passwords out of git)
+keystore.properties
+*.jks
+*.keystore
+/release/
