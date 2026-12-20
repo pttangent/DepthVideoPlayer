@@ -25,7 +25,7 @@ An open-source 2D-to-3D video player for Meta Quest 3/3S: on-device depth (MiDaS
 - 畫面下方橫桿：拖動移動畫面；左邊 ⋯ 是選單（曲面、環境亮度、旋轉、調整、回到影片庫），右邊 ✕ 回到影片庫。
 - 雙手捏住畫面可以縮放。
 - VR180／360：沒有視窗橫桿；暫停時前方會出現拖曳圓點，捏住拖動，或對準後把拇指貼在食指側邊再移動手，都能轉動視角。
-- 設定（影片庫右上角齒輪，或 ⋯ 選單）：語言、開源專案的 QR code 與連結。
+- 設定（影片庫右上角齒輪，或 ⋯ 選單）：語言、開源專案與 Ko-fi 的 QR code 與連結。
 
 ## 建置
 
@@ -42,6 +42,12 @@ adb install -g app/build/outputs/apk/debug/app-debug.apk
 
 - `app/src/main/cpp/`：OpenXR 繪製迴圈（`xr_app.cpp`）、立體著色器與螢幕（`renderer.cpp`）、深度貼圖與時間平滑（`depth_stage.cpp`）。
 - `app/src/main/kotlin/com/depthvideo/`：`Player.kt`（播放狀態與手勢）、`Library.kt`（影片庫）、`NativeVideo.kt`（MediaPlayer 硬體解碼）、`DepthEngine.kt`（LiteRT GPU 推論）、`Panels.kt`（播放列、調整面板、⋯ 選單）。
+
+## 支持
+
+免費使用。喜歡的話可以在 [Ko-fi](https://ko-fi.com/pttangent) 請我喝杯咖啡 ☕
+
+Free to use. If you enjoy it, you can [buy me a coffee on Ko-fi](https://ko-fi.com/pttangent).
 
 ## 授權
 

@@ -290,15 +290,15 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
     // ---------------------------------------------------------------- settings
 
     private val settingsHits = LinkedHashMap<String, RectF>()
-    private var qr: Bitmap? = null
+    private val qrs = HashMap<String, Bitmap>()
 
-    private fun qrBitmap(): Bitmap {
-        qr?.let { return it }
-        val m = com.google.zxing.qrcode.QRCodeWriter().encode(PROJECT_URL, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
+    private fun qrBitmap(url: String): Bitmap {
+        qrs[url]?.let { return it }
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(url, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
             mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
         val b = Bitmap.createBitmap(m.width, m.height, Bitmap.Config.ARGB_8888)
         for (y in 0 until m.height) for (x in 0 until m.width) b.setPixel(x, y, if (m.get(x, y)) Color.BLACK else Color.WHITE)
-        qr = b
+        qrs[url] = b
         return b
     }
 
@@ -365,21 +365,16 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
             val tw = card.right - 50f - tx
             text.textAlign = Paint.Align.LEFT; text.color = Color.WHITE; text.textSize = 48f
             c.drawText(tr(if (k == 0) "開源專案" else "支持開發"), tx, card.top + 120f, text)
-            if (k == 0) {
-                fill.color = Color.WHITE
-                c.drawRoundRect(qrRect, 18f, 18f, fill)
-                val inset = q * 0.04f
-                c.drawBitmap(qrBitmap(), null, RectF(qrRect.left + inset, qrRect.top + inset, qrRect.right - inset, qrRect.bottom - inset), null)
-                val y1 = wrap(c, PROJECT_URL.removePrefix("https://").replace("/", "/\u200B"), tx, card.top + 190f, tw,
-                    Color.rgb(120, 176, 255))
-                wrap(c, tr("免費、開源（MIT 授權）。用手機掃描 QR code 開啟專案頁。"), tx, y1 + 30f, tw)
-            } else {
-                // Placeholder: a dashed square where the tip QR code will go.
-                val dash = Paint(icon).apply { strokeWidth = 4f; color = Color.argb(110, 255, 255, 255)
-                    pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f, 14f), 0f) }
-                c.drawRoundRect(qrRect, 18f, 18f, dash)
-                wrap(c, tr("打賞連結即將推出。"), tx, card.top + 200f, tw)
-            }
+            // Each card: its QR code and link, then a line about it.
+            val url = if (k == 0) PROJECT_URL else TIP_URL
+            fill.color = Color.WHITE
+            c.drawRoundRect(qrRect, 18f, 18f, fill)
+            val inset = q * 0.04f
+            c.drawBitmap(qrBitmap(url), null, RectF(qrRect.left + inset, qrRect.top + inset, qrRect.right - inset, qrRect.bottom - inset), null)
+            val y1 = wrap(c, url.removePrefix("https://").replace("/", "/\u200B"), tx, card.top + 190f, tw,
+                Color.rgb(120, 176, 255))
+            wrap(c, tr(if (k == 0) "免費、開源（MIT 授權）。用手機掃描 QR code 開啟專案頁。" else "喜歡的話，可以在 Ko-fi 請我喝杯咖啡。"),
+                tx, y1 + 30f, tw)
         }
     }
 
@@ -403,6 +398,7 @@ class Library(private val activity: Activity, private val app: Player) : CanvasP
 
     companion object {
         const val PROJECT_URL = "https://github.com/pttangent/DepthVideoPlayer"
+        const val TIP_URL = "https://ko-fi.com/pttangent"
     }
 
     private fun fmt(s: Long): String =

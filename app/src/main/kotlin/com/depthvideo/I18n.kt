@@ -120,7 +120,10 @@ object I18n {
             "無料のオープンソース（MIT ライセンス）。スマホで QR コードを読み取るとプロジェクトページが開きます。",
             "무료 오픈 소스(MIT 라이선스). 휴대폰으로 QR 코드를 스캔하면 프로젝트 페이지가 열립니다."),
         "支持開發" to arrayOf("Support development", "開発を応援", "개발 후원"),
-        "打賞連結即將推出。" to arrayOf("Tip link coming soon.", "応援リンクは近日公開予定です。", "후원 링크는 곧 제공됩니다."),
+        "喜歡的話，可以在 Ko-fi 請我喝杯咖啡。" to arrayOf(
+            "If you enjoy it, you can buy me a coffee on Ko-fi.",
+            "気に入ったら、Ko-fi でコーヒーをおごってください。",
+            "마음에 드셨다면 Ko-fi에서 커피 한 잔 사 주세요."),
         "返回" to arrayOf("Back", "戻る", "뒤로"),
         "版本 %s" to arrayOf("Version %s", "バージョン %s", "버전 %s"),
     )
