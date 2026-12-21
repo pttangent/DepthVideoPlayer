@@ -947,13 +947,27 @@ void XrApp::renderFrame() {
         collectGpu();
         applyPerformance();
         gpuMark(0, 0);
-        updateInput(fs.predictedDisplayTime);
+        // Focus-aware (VRC.Quest.Input.4): while the system menu is over the app (session
+        // VISIBLE, not FOCUSED) keep rendering, but drop hand/controller input and hide them.
+        const bool focused = sessionState_ == XR_SESSION_STATE_FOCUSED;
+        if (focused) {
+            updateInput(fs.predictedDisplayTime);
+        } else {
+            for (auto& h : hands_) {
+                h.poseValid = false;
+                h.trigger = h.prevTrigger = 0.0f;
+                h.target = Target::None;
+                h.jointsValid = h.tipValid = h.nearPoke = h.pokeDown = false;
+            }
+        }
         updateLayout();
         applyEnvironment();
-        updateHands(fs.predictedDisplayTime);
-        for (int i = 0; i < 2; ++i)
-            if (handMesh_[i].ready && hands_[i].jointsValid) skinHand(i);
-        updateThumbHold();
+        if (focused) {
+            updateHands(fs.predictedDisplayTime);
+            for (int i = 0; i < 2; ++i)
+                if (handMesh_[i].ready && hands_[i].jointsValid) skinHand(i);
+            updateThumbHold();
+        }
         updateSurfaceTex(page_, gReqW, gReqH);
         updateSideWindows();
         for (auto& p : panels_)
@@ -998,7 +1012,7 @@ void XrApp::renderFrame() {
             layoutPanels();
             updatePoke();
             updatePointer();
-            if (stream::active()) updateGamepad();
+            if (stream::active() && sessionState_ == XR_SESSION_STATE_FOCUSED) updateGamepad();
             // Performance overlay: lower left of the view, following the head lazily.
             perfPanel_.visible = gPerfVisible;
             if (perfPanel_.visible) {
@@ -2835,7 +2849,7 @@ void XrApp::renderEye(const XrView& view, EyeSwapchain& sc, uint32_t imageIndex,
     gpuMark(4, eyeIndex);
     // Pointers (H8: hidden while watching with still hands).
     // VR video with the controls away: no hands, no rays, just the picture.
-    const bool hideHands = gL.theater && immersiveFormat(gL.format) && !panels_[0].visible && captureTarget_ != Target::Ball;
+    const bool hideHands = sessionState_ != XR_SESSION_STATE_FOCUSED || gL.theater && immersiveFormat(gL.format) && !panels_[0].visible && captureTarget_ != Target::Ball;
     for (int i = 0; i < 2 && !pointersIdle_ && !hideHands; ++i) {
         const Hand& h = hands_[i];
         if (h.nearPoke) {
