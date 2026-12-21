@@ -13,6 +13,8 @@ val keystoreProps = Properties().apply {
 
 android {
     namespace = "com.depthvideo"
+    // Quest (Horizon OS) targets API 32; Google Play's newer-API rule does not apply.
+    lint { disable += "ExpiredTargetSdkVersion" }
     compileSdk = 36
     ndkVersion = "28.1.13356709"
 
