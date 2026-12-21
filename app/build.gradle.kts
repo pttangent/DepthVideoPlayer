@@ -17,7 +17,7 @@ android {
     ndkVersion = "28.1.13356709"
 
     defaultConfig {
-        applicationId = "com.depthvideo"
+        applicationId = "com.pttangent.depthvideo"
         minSdk = 29
         targetSdk = 32
         versionCode = 1
